@@ -1,3 +1,4 @@
+import { observationReceipt } from "../server/observationReceipt";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -267,6 +268,20 @@ test("R0→R2 cumulative PG17: exact candidate SQL, role isolation, owner A/B, i
     assert.throws(() => compareImportDeclarations(afterReadback, readback),
       (e: unknown) => e instanceof ImportComparisonBlocked &&
         e.code === "INVALID_CHRONOLOGY");
+
+    // IC1 runs after the unmodified R2 catalog assertions on the same real roles.
+    await db.query("create role service_role noinherit");
+    await db.query(await readFile(new URL(
+      "../../supabase/release-candidates/20261128190000_investing_observation_receipts.sql", import.meta.url), "utf8"));
+    const command = { actor: A.userId, snapshotId: saved.snapshotId, observationId: initKeyA };
+    const receipt = { cutoff: "2026-11-28T12:00:00Z", sourceSha: "a".repeat(40), coverage: { evidence: "UNVERIFIED" } };
+    const writes = await Promise.all([observationReceipt(imports, command, receipt), observationReceipt(imports, command, receipt)]);
+    assert.equal(writes.filter(write => write.inserted).length, 1);
+    assert.deepEqual(writes[0].receipt, writes[1].receipt);
+    assert.deepEqual((await observationReceipt(imports, command)).receipt, writes[0].receipt);
+    assert.equal((await observationReceipt(imports, { ...command, actor: B.userId })).receipt, null);
+    await assert.rejects(observationReceipt(imports, { ...command, observationId: initKeyB, actor: B.userId }, receipt),
+      (error: unknown) => (error as {code?:string}).code === "42501");
 
     const audit = await db.query<{
       owners: string; portfolios: string; subledgers: string;
