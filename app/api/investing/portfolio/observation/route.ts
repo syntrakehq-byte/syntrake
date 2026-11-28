@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import { observationReceipt } from "@/investing-core/server/observationReceipt";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
-import { isR2DImportReady, makeImportPool } from "@/investing-core/server/importPreviewRuntime";
+import { isPortfolioObservationReady, makeImportPool } from "@/investing-core/server/importPreviewRuntime";
 import { assertPreviewImportCatalogReady } from "@/investing-core/server/verifyPreviewImportCatalog";
 import { readOwnPortfolioImport, PortfolioImportReadBlocked } from "@/investing-core/server/readOwnPortfolioImport";
 import { observeDeclaredCash } from "@/investing-core/portfolio/declaredCashObservation";
@@ -20,8 +20,7 @@ function reply(status: number, data: unknown) {
 // This entry point cannot backdate a newly observed price to a historic market date.
 export async function POST(request: Request) {
   const env = process.env;
-  if (env.VERCEL_ENV !== "preview" || !isR2DImportReady(env) ||
-      env.INVESTING_OBSERVATION_APPROVED_SHA !== env.VERCEL_GIT_COMMIT_SHA || !env.INVESTING_OBSERVATION_APPROVED_SHA)
+  if (!isPortfolioObservationReady(env))
     return reply(404, { error: "NOT_FOUND" });
   const url = new URL(request.url);
   if (request.headers.get("origin") !== url.origin) return reply(403, { error: "ORIGIN_INVALID" });

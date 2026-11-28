@@ -1,5 +1,6 @@
 "use client";
 import {useAuth} from "@clerk/nextjs";
+import PortfolioObservation from "./PortfolioObservation";
 import Link from "next/link";
 import {useEffect,useRef,useState} from "react";
 import type {SiteLang} from "@/lib/i18n/siteLanguage";
@@ -61,7 +62,7 @@ function readOnlyJson(r:unknown):r is {state:"UNVERIFIED_IMPORT_HISTORY";history
   typeof h.hasMore==="boolean"&&h.records.every(p=>p&&typeof p.snapshotId==="string"&&
     p.evidenceStatus==="UNVERIFIED");
 }
-export default function PortfolioImportClient({lang}:{lang:SiteLang}){
+export default function PortfolioImportClient({lang,observationReady}:{lang:SiteLang;observationReady:boolean}){
  const t=copy[lang],{userId,isLoaded}=useAuth(),user=isLoaded?userId:null;
  const [readyFor,setReadyFor]=useState<string|null>(null);
  const [portfolios,setPortfolios]=useState<readonly string[]>([]);
@@ -318,6 +319,8 @@ export default function PortfolioImportClient({lang}:{lang:SiteLang}){
         positions:detail.positions,plannedContributions:detail.plannedContributions,
         valuation:detail.valuation,performance:detail.performance,
       },null,2)}</pre>
+      {observationReady && detail.portfolioId === selected && <PortfolioObservation
+        key={[user, selected, detail.snapshotId].join("/")} lang={lang} portfolioId={selected} snapshotId={detail.snapshotId} />}
     </section>}
    </>}
    {error&&<p role="alert" className="mt-4 text-amber-200">{t.error}</p>}
