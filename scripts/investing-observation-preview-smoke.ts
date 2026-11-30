@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { isPortfolioObservationReady, makeImportPool } from "../investing-core/server/importPreviewRuntime";
 import { assertPreviewImportCatalogReady } from "../investing-core/server/verifyPreviewImportCatalog";
 
+import { readInvestingNewsV1, readEngineNewsEvidenceV1 } from "../news-core/engineNewsReader";
+
 let stage = "config";
 async function main() {
   const env = process.env;
@@ -33,6 +35,26 @@ async function main() {
     } finally { await db.query("rollback").finally(() => db.release()); }
     console.log("IC1_PREVIEW_TLS_LOGIN_CATALOG_PASS", env.VERCEL_GIT_COMMIT_SHA);
   } finally { await pool.end(); }
+
+  stage = "news";
+  const asOf = new Date().toISOString();
+  const page = await readInvestingNewsV1({ asOf, publications: { limit: 20 }, events: { limit: 20 } });
+  assert.equal(page.publications.consumer, "INVESTING");
+  assert.equal(page.events.consumer, "INVESTING");
+  assert.equal(page.asOf, asOf);
+  assert.equal(page.publications.news.status, "AVAILABLE");
+  assert.equal(page.events.news.status, "AVAILABLE");
+  assert.ok(page.publications.news.data.length);
+  const event = page.events.news.data[0];
+  assert.ok(event && "factEventId" in event && typeof event.factEventId === "string");
+  stage = "news-evidence";
+  const evidence = await readEngineNewsEvidenceV1("INVESTING", { eventId: event.factEventId, asOf });
+  assert.equal(evidence.status, "AVAILABLE");
+  assert.ok(evidence.data.length);
+  console.log("IC1_PREVIEW_NEWS_EVIDENCE_PASS", { sha: env.VERCEL_GIT_COMMIT_SHA, asOf,
+    publications: page.publications.news.data.length, facts: page.events.news.data.length,
+    evidenceRows: evidence.data.length, paginationComplete: page.paginationComplete });
+
 }
 main().catch((error: unknown) => {
   const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
