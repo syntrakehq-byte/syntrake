@@ -26,3 +26,9 @@
 | us-usda-nass | USDA agricultural statistics news | https://data.nass.usda.gov/Newsroom/Syndication/News/index.php |
 
 The 36-second collection deadline and three-source concurrency stay unchanged. Multiple manual refreshes may be necessary for a larger profile. Existing checkpoints and credentials are reused; no change to Production until candidate gates pass.
+
+## First real fetch receipts
+
+2026-12-04 GitHub Actions run 47385829380: 13/20 passed live retrieval and parsing, 7 unproven. The following candidate IDs are eligible for the isolated real-sample persistence gate, not production activation: us-edgar-financial-filings,us-edgar-fund-filings,us-eia-energy,us-ftc-competition,us-ftc-consumer,us-ftc-hsr,eu-ecb-blog,us-fed-speeches,us-nvidia-press,ww-bis-statistics,us-amd-ir,us-coca-cola-ir,eu-toyota-newsroom.
+
+The independent candidate-pg17 job installs existing News migrations into disposable CI PostgreSQL and reuses the established integration test for up to 10 genuine publications per source, metadata-only storage, idempotent replay and N5 readback. The gate does not certify continuous collection or full feed coverage.

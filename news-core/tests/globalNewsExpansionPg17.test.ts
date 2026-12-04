@@ -9,11 +9,14 @@ import { NewsConsumptionApiV1 } from "../n5Api";
 import { registerGlobalTarget, runNewsExecutorOnce } from "../autonomousExecutor";
 import { fetchAndParseRegisteredSource } from "../globalNewsCollector";
 import { NEWS_EXPANSION_OFFICIAL_CANDIDATES_V1 } from "../globalNewsOfficialSources";
+import { resolveApprovedNewsExpansionV1 } from "../globalNewsExpansionCatalog";
 import type { GlobalNewsRegistryEntry } from "../globalNewsRegistry";
 import type { GlobalNewsItem } from "../globalNewsAdapter";
 
 const DB_URL = process.env.NEWS_DATABASE_URL ?? process.env.TEST_DATABASE_URL;
 const enabled = process.env.RUN_GLOBAL_NEWS_EXPANSION === "1";
+const candidateIds = process.env.NEWS_CANDIDATE_PG17_IDS;
+const testSources = candidateIds ? resolveApprovedNewsExpansionV1(candidateIds) : NEWS_EXPANSION_OFFICIAL_CANDIDATES_V1;
 
 test("new official publishers: live RSS to PostgreSQL 17 to N5 with source-specific evidence", {
   skip: !enabled || !DB_URL ? "RUN_GLOBAL_NEWS_EXPANSION=1 and real PG17 required" : false,
@@ -32,7 +35,7 @@ test("new official publishers: live RSS to PostgreSQL 17 to N5 with source-speci
     assert.ok(version.startsWith("17."), "PostgreSQL 17 required");
     // This is a replay-safe CI schema, never a production migration.
     await admin.query(await readFile(new URL("../../supabase/migrations/20261117200000_news_core_ng8_operational_state.sql", import.meta.url), "utf8"));
-    for (const base of NEWS_EXPANSION_OFFICIAL_CANDIDATES_V1) {
+    for (const base of testSources) {
       const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
       const source: GlobalNewsRegistryEntry = {
         ...base,
@@ -44,8 +47,10 @@ test("new official publishers: live RSS to PostgreSQL 17 to N5 with source-speci
       let persisted = 0;
       let stage = "FETCH";
       try {
-        items = await fetchAndParseRegisteredSource(source);
-        assert.ok(items.length > 0, "feed returned zero valid items");
+        const fetched = await fetchAndParseRegisteredSource(source);
+        assert.ok(fetched.length > 0, "feed returned zero valid items");
+        // Bounded real sample for candidate integration; this is not full-feed coverage.
+        items = candidateIds ? fetched.slice(0, 10) : fetched;
         assert.ok(items.every(item => item.sourceId === source.sourceId));
         stage = "REGISTER";
         await registerGlobalTarget(store, source);
@@ -62,6 +67,11 @@ test("new official publishers: live RSS to PostgreSQL 17 to N5 with source-speci
           "select count(*)::int count from news_core.publications where source_id=$1", [source.sourceId],
         )).rows[0].count;
         assert.ok(count > 0, "no publication persisted");
+        if (candidateIds) {
+          assert.equal(count, new Set(items.map(item => item.publicationId)).size, "candidate sample persistence incomplete");
+          const excerptCount = (await admin.query<{ count: number }>("select count(*)::int count from news_core.publications where source_id=$1 and content_excerpt is not null", [source.sourceId])).rows[0].count;
+          assert.equal(excerptCount, 0, "metadata-only candidate must not store excerpts");
+        }
         persisted = count;
         stage = "REPLAY";
         await admin.query("update news_core.collection_targets set next_run_at=clock_timestamp(),lease_until=null where collection_scope_key=$1", [source.checkpointScope]);
