@@ -1,0 +1,7 @@
+# IC5 — Enterprise DCF scenario calculation
+
+First pure valuation component, not a released investing capability. Requires current, licensed annual fundamental evidence with a matching revision and available cash-flow inputs. Explicit forecast FCFF (unlevered free cash flow to the firm), annual discount rates in basis points (WACC), terminal growth, horizon and rationale come from a separately governed assumption process. Do not equate reported operating cash flow less capex with FCFF. No automatic default assumptions, probabilities or fitted forecasts.
+
+Three equal-horizon scenarios (conservative, central, optimistic), 3–10 years, terminal spread at least 100 bps, positive final-year cash flow. Discount annual FCFF at year end and Gordon terminal value at the same horizon. Exact rational bigint arithmetic, rounded once to six decimals. Output enterprise value range and terminal-value fraction as a sensitivity diagnostic. Reject contradictory scenario ordering and nonpositive enterprise value. No proof that the supplied assumptions predict returns; fixtures are synthetic and not estimates for real issuers.
+
+Equity bridge, verified total debt/nonoperating cash/other claims, share-count and class identity, currency-consistent completed price, margin of safety, sensitivity grid, reverse DCF and expected-return models remain separate requirements. These fields are null, not zero. No broker, order, ranking, user API, persistence or production activation. IC2 mandate and IC3 independent research validation remain mandatory before decision use.
