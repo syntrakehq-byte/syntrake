@@ -25,7 +25,7 @@ export type DynamicMarketQuote = Readonly<{
   status: "AVAILABLE"; symbol: string; name: string; mic: string | null;
   currency: string; kind: InstrumentKind; price: string; marketDate: string;
   observedAt: string; provider: "TWELVE_DATA"; interval: "1day";
-  priceType: "DAILY_CLOSE"; source: "PROVIDER" | "MEMORY_CACHE" | "SHARED_CACHE";
+  priceType: "DAILY_CLOSE"; exchangeTimezone?: string; source: "PROVIDER" | "MEMORY_CACHE" | "SHARED_CACHE";
   providerCalls: 0 | 1;
 }>;
 
@@ -50,9 +50,13 @@ function sharedKey(kind: "DAILY_QUOTE" | "DAILY_HISTORY", identity: InstrumentId
   ])).digest("hex");
 }
 
-function compatibleQuote(raw: unknown, instrument: InstrumentIdentity): raw is DynamicMarketQuote {
+function compatibleQuote(raw: unknown, instrument: InstrumentIdentity, now: number): raw is DynamicMarketQuote {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
   const q = raw as Partial<DynamicMarketQuote>;
+  if (typeof q.exchangeTimezone !== "string" || typeof q.marketDate !== "string") return false;
+  try {
+    if (!recentCompletedDate(q.marketDate, localMarketDate(now, q.exchangeTimezone))) return false;
+  } catch { return false; }
   return q.status === "AVAILABLE" && q.provider === "TWELVE_DATA" &&
     q.priceType === "DAILY_CLOSE" && q.interval === "1day" &&
     q.kind === instrument.kind && q.symbol === instrument.symbol &&
@@ -82,6 +86,19 @@ function compatibleHistory(raw: unknown, instrument: InstrumentIdentity, start: 
     prev = bar.marketDate;
   }
   return true;
+}
+
+// Conservative daily-only policy: without a licensed exchange session calendar,
+// do not claim that a same-local-date candle is final, even after normal close.
+const MAX_DAILY_CLOSE_AGE_DAYS = 4;
+function localMarketDate(now: number, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(now));
+  const part = (type: string) => parts.find(p => p.type === type)?.value;
+  return part("year") + "-" + part("month") + "-" + part("day");
+}
+function recentCompletedDate(marketDate: string, localDate: string): boolean {
+  const age = (Date.parse(localDate + "T00:00:00Z") - Date.parse(marketDate + "T00:00:00Z")) / 86400000;
+  return Number.isInteger(age) && age >= 1 && age <= MAX_DAILY_CLOSE_AGE_DAYS;
 }
 
 const TOKEN_TTL_MS = 10 * 60_000;
@@ -220,13 +237,13 @@ export function createDynamicMarketGateway(input: Readonly<{
     const cacheKey = instrument.key;
     const timestamp = now();
     const existing = cache.get(cacheKey);
-    if (!input.sharedCache && existing && existing.until > timestamp) {
+    if (!input.sharedCache && existing && existing.until > timestamp && compatibleQuote(existing.quote, instrument, timestamp)) {
       return { ...existing.quote, source: "MEMORY_CACHE", providerCalls: 0 };
     }
     const storageKey = sharedKey("DAILY_QUOTE", instrument, input.env.SYNTRAKE_MARKET_CACHE_POLICY ?? "short-lived-internal-30s");
     if (input.sharedCache) {
       const shared = await input.sharedCache.read(storageKey, "DAILY_QUOTE");
-      if (compatibleQuote(shared, instrument)) {
+      if (compatibleQuote(shared, instrument, timestamp)) {
         const hit: DynamicMarketQuote = {
           ...shared, name: selected.name, source: "SHARED_CACHE", providerCalls: 0,
         };
@@ -237,22 +254,26 @@ export function createDynamicMarketGateway(input: Readonly<{
     if (!pending) {
       pending = (async () => {
         const series: DailySeries = await (input.fetchSeries ?? fetchPersonalReleaseDailySeries)({
-          env: input.env, instrument, outputSize: 1, checkoutSha: sha,
+          env: input.env, instrument, outputSize: 2, checkoutSha: sha,
           ...(input.transport ? { transport: input.transport } : {}),
           ...(input.clock ? { clock: input.clock } : {}),
           rights: { policyId: "market-authenticated-readthrough", display: true, retentionUntil: null },
         });
-        const candle = series.candles.at(-1);
-        if (!candle || series.provider !== "TWELVE_DATA" ||
-            series.instrument.key !== instrument.key) {
+        if (series.provider !== "TWELVE_DATA" || series.instrument.key !== instrument.key) {
           throw new MarketDataError("INVALID_PROVIDER_RESPONSE");
         }
+        const localDate = localMarketDate(now(), series.exchangeTimezone);
+        if (series.candles.some(bar => bar.marketDate > localDate)) {
+          throw new MarketDataError("INVALID_PROVIDER_RESPONSE");
+        }
+        const candle = [...series.candles].reverse().find(bar => recentCompletedDate(bar.marketDate, localDate));
+        if (!candle) throw new MarketDataError("PROVIDER_UNAVAILABLE", null, null, "DAILY_CLOSE_NOT_RECENT_OR_COMPLETE");
         const value: DynamicMarketQuote = {
           status: "AVAILABLE", symbol: selected.symbol, name: selected.name,
           mic: selected.mic, currency: selected.currency, kind: selected.kind,
           price: candle.close, marketDate: candle.marketDate,
           observedAt: series.observedAtUtc, provider: "TWELVE_DATA",
-          interval: "1day", priceType: "DAILY_CLOSE",
+          interval: "1day", priceType: "DAILY_CLOSE", exchangeTimezone: series.exchangeTimezone,
           source: "PROVIDER", providerCalls: 1,
         };
         if (input.sharedCache) await input.sharedCache.write(storageKey, "DAILY_QUOTE", value);

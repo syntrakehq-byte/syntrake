@@ -30,7 +30,7 @@ function transportWith(counters: { searches: number; prices: number }) {
     if (parsed.pathname === "/time_series") {
       counters.prices++;
       assert.equal(parsed.searchParams.get("interval"), "1day");
-      assert.equal(parsed.searchParams.get("outputsize"), "1");
+      assert.equal(parsed.searchParams.get("outputsize"), "2");
       assert.equal(parsed.searchParams.get("adjust"), "none");
       return Response.json({status:"ok",meta:{
         symbol: term, interval:"1day", currency:"USD", exchange_timezone:"America/New_York",
@@ -98,4 +98,19 @@ test("disabled mode, SHA mismatch and persistence enablement refuse discovery be
     await assert.rejects(market.discover("Microsoft"));
   }
   assert.equal(counters.searches,0);
+});
+
+
+test("daily quote excludes current local date, fails closed for stale and future candles", async () => {
+  const instrument = { kind: "EQUITY" as const, symbol: "MSFT", mic: "XNAS", currency: "USD", name: "Microsoft" };
+  const now = new Date("2026-11-09T15:00:00Z");
+  const bar = (datetime: string, close: string) => ({ datetime, open: close, high: close, low: close, close, volume: "1" });
+  const core = (values: ReturnType<typeof bar>[]) => createDynamicMarketGateway({ env, clock: () => now,
+    transport: async () => Response.json({ status: "ok", meta: { symbol: "MSFT", interval: "1day", currency: "USD", exchange_timezone: "America/New_York", type: "Common Stock", mic_code: "XNAS" }, values }) });
+  const closed = await core([bar("2026-11-09", "120"), bar("2026-11-06", "100")]).readInstrument(instrument);
+  assert.equal(closed.price, "100");
+  assert.equal(closed.marketDate, "2026-11-06");
+  await assert.rejects(core([bar("2026-11-09", "120")]).readInstrument(instrument), /PROVIDER_UNAVAILABLE/);
+  await assert.rejects(core([bar("2026-11-04", "100")]).readInstrument(instrument), /PROVIDER_UNAVAILABLE/);
+  await assert.rejects(core([bar("2026-11-10", "120"), bar("2026-11-06", "100")]).readInstrument(instrument), /INVALID_PROVIDER_RESPONSE/);
 });
