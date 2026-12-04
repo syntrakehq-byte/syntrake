@@ -13,7 +13,7 @@ Reviewed main f68b689810c61b4147dc0a5083e49013e6d4763a, 2026-11-28. The October 
 
 ## First component
 
-Private Preview POST /api/investing/portfolio/observation with UUID query parameters portfolioId, snapshotId and observationId, same-origin request, verified owner, existing R2-D gates and INVESTING_OBSERVATION_APPROVED_SHA equal to deployment SHA. Requires the receipt candidate SQL in an isolated R2-D environment. The existing G3 Preview now contains this schema. No signed owner run has been established there. The import detail page exposes the observation action under the same server gate as the handler. No production activation or schema change.
+Private Preview POST /api/investing/portfolio/observation with UUID query parameters portfolioId, snapshotId and observationId, same-origin request, verified owner, existing R2-D gates and INVESTING_OBSERVATION_APPROVED_SHA equal to deployment SHA. Requires the receipt candidate SQL in an isolated R2-D environment. The existing G3 Preview now contains this schema. A signed first-owner run is recorded below. The import detail page exposes the observation action under the same server gate as the handler. No production activation or schema change.
 
 Read the immutable import before asking for FX. Choose server cutoff after receiving Market results. Read one bounded page per global News stream under that cutoff. Preserve explicit incomplete coverage. Four calendar days is a conservative maximum age for this indicative daily FX operation. Prices are never carried forward beyond the bound. Use current observations only. No historical backdating or portfolio NAV. Replayed calls read the stored coverage assessment; price estimates are transient. The receipt records version, source SHA, declaration, cutoff, currency outcomes and news revision references. Numerical FX replay requires explicit retention rights and versioned observations.
 
@@ -29,7 +29,7 @@ Read the immutable import before asking for FX. Choose server cutoff after recei
 
 | Stage | Input → deliverable | Acceptance / current evidence |
 |---|---|---|
-| IC0–1 | R2 + daily Market + N5 → current-time coverage receipt | A01 ledger, A02 tenancy, A03 cutoff, A04 identity, A05 data quality, A08 evidence. R2 historical plus candidate tests. A06/A07 require joint live source proof on same candidate. |
+| IC0–1 | R2 + daily Market + N5 → current-time coverage receipt | A01 ledger, A02 tenancy, A03 cutoff, A04 identity, A05 data quality, A08 evidence. R2 historical plus candidate tests. A06/A07: first-owner joint live source proof recorded below; no general launch approval. |
 | IC2 | Reconciled accounts, liquidity goals, versioned consent → investor mandate | A09 incompatible decisions rejected. R2 revisions are reusable inputs. |
 | IC3 | Licensed point-in-time series, vintage and costs → versioned experiment | A16 reproduce out-of-sample results with predeclared benchmark; corporate actions, delistings, FX, cash flows and proxies identified. BLOCKED for empirical promotion without datasets. |
 | IC4–5 | Fundamentals, ETF constituents, macro vintages, eligible listings and IC3 → theses and feasible allocations | A17 benchmark eligibility and promotion criteria, A24 truthful interface. Fundamental metrics depend on dated filings; ETF overlap on holdings; macro regimes on vintages; omit unavailable metrics. |
@@ -47,3 +47,13 @@ Use passive strategic allocation and equal weighting as predeclared comparators.
 Use EDGAR release times and ALFRED vintages through provider contracts. NIST AI RMF informs separate evaluation, monitoring and rollback. IBKR's individual Client Portal Gateway requires recurring human authentication; broker selection remains open. Commercial release requires jurisdiction-specific suitability, distribution and licensing assessment plus issue 47. The system has no demonstrated commercial authorization.
 
 Operational metrics for this slice are provider calls per observation, age of accepted quote, per-stream coverage, duplicate receipt count and read errors. Production values NOT_MEASURED. No cost or endurance estimate can be certified from this test. Distinguish verified first-owner use from Engineering Complete, Operationally Ready, Live Execution Proven and Customer Launch Ready; none of the latter are established for the wider Investing Core.
+
+
+## IC1 first-owner acceptance — 2026-12-04
+
+- Tested source SHA: `5f1200da4efeb3907d89080c7c6cf39c3b2a5b3e`; [Vercel Preview](https://vercel.com/syntrake/syntrake/5MV6pJ6HcgaVzNSbZgHBFK6Y8vjT), READY. Twelve GitHub Actions workflows succeeded on that SHA, including cumulative PG17 (47417701686).
+- Build-stage TLS/login/catalog, directed USD/EUR daily close and N5 evidence probes passed. The FX correction uses a bounded prior UTC window after a provider response contained a date in the future. No change to equity request behavior; no relaxation of price, date or identity checks.
+- Signed first-owner browser observation on the existing unverified declaration, cutoff 2026-12-04T20:32:04.147Z. Redacted direct SQL readback confirmed source SHA above, cash outcome INDICATIVE, Market requested, News AVAILABLE, 20 publication revision references and 4 fact references; pagination incomplete. Zero ledger entries. Numerical price and amount are deliberately not persisted. No balance reconciliation, NAV, holdings valuation, performance, broker or order authority established.
+- The previous receipt with unavailable FX is preserved; no historical rewrite.
+- PR #115 merged into IC1 integration branch. This evidence applies to the tested SHA, not a future production deployment. Issue #47 remains open for external signed two-user isolation. No production authorization or receipt migration is implied.
+
