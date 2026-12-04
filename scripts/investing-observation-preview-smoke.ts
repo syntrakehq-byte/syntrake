@@ -74,8 +74,14 @@ async function main() {
         const meta = body?.meta;
         const values = Array.isArray(body?.values) ? body.values : [];
         const shape = (v: unknown) => v == null ? "missing" : typeof v;
-        const decimal = (v: unknown) => typeof v === "string" && /^(?:0|[1-9]\\d{0,17})(?:\\.\\d{1,12})?$/.test(v);
-        const safeDate = (v: unknown) => typeof v === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(v) ? v : "INVALID";
+        const decimal = (v: unknown) => typeof v === "string" && /^(?:0|[1-9][0-9]{0,17})(?:[.][0-9]{1,12})?$/.test(v);
+        const safeDate = (v: unknown) => typeof v === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v) ? v : "INVALID";
+        const boundsValid = (v: Record<string,unknown>) => {
+          if (!["open","high","low","close"].every(k=>decimal(v?.[k]))) return false;
+          const amount = (x: unknown) => {const [w,f=""] = String(x).split(".");return BigInt(w)*1000000000000n+BigInt(f.padEnd(12,"0"));};
+          const [o,h,l,c] = ["open","high","low","close"].map(k=>amount(v[k]));
+          return l>0n && o>=l && o<=h && c>=l && c<=h;
+        };
         console.log("IC1_PREVIEW_FX_RESPONSE_SHAPE", {
           http:response.status, ok:body?.status === "ok",
           symbolMatches:meta?.symbol === "USD/EUR", intervalMatches:meta?.interval === "1day",
@@ -84,7 +90,8 @@ async function main() {
           timezone:meta?.exchange_timezone == null ? "missing" : typeof meta.exchange_timezone === "string" && ["UTC","Etc/UTC","America/New_York"].includes(meta.exchange_timezone) ? meta.exchange_timezone : "other",
           count:values.length, bars:values.slice(0,2).map((v: Record<string,unknown>)=>({
             date:safeDate(v?.datetime), ohlcStrings:["open","high","low","close"].every(k=>decimal(v?.[k])),
-            volume:shape(v?.volume),
+            boundsValid:boundsValid(v), fields:["open","high","low","close"].map(k=>({type:shape(v?.[k]), valid:decimal(v?.[k])})),
+            dateType:shape(v?.datetime), volume:shape(v?.volume),
           })),
         });
       }
