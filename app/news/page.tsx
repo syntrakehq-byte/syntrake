@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { AlertTriangle, ArrowUpRight, Clock3, Globe2, Newspaper, RefreshCw, ShieldCheck } from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
-import { NEWS_OFFICIAL_PLUS_DAILY_NEWS_V1 } from "@/news-core/globalNewsOfficialSources";
+import { NEWS_OFFICIAL_PLUS_DAILY_NEWS_V1, resolveDailyNewsSourcesV1 } from "@/news-core/globalNewsOfficialSources";
 import { readNewsN5ForSite } from "@/news-core/siteNewsN5";
 import { manualNewsRefreshAllowed } from "@/news-core/siteNewsManualRefresh";
 import { ManualNewsRefresh } from "./ManualNewsRefresh";
@@ -32,7 +32,7 @@ const RSS_SOURCE_IDS = [
   "us-fed-press",
 ] as const;
 const SITE_N5_MODE = process.env.NEWS_SITE_READ_MODE === "N5";
-const SOURCE_REGISTRY = (SITE_N5_MODE ? NEWS_OFFICIAL_PLUS_DAILY_NEWS_V1.map(source => source.sourceId) : RSS_SOURCE_IDS).map(id => {
+const SOURCE_REGISTRY = SITE_N5_MODE ? resolveDailyNewsSourcesV1(process.env.NEWS_ADDITIONAL_SOURCE_IDS) : RSS_SOURCE_IDS.map(id => {
   const source = NEWS_OFFICIAL_PLUS_DAILY_NEWS_V1.find(entry => entry.sourceId === id);
   if (!source) throw new Error("NEWS_SITE_SOURCE_NOT_REGISTERED");
   return source;

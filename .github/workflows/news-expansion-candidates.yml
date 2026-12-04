@@ -1,0 +1,80 @@
+name: news-expansion-candidates
+on:
+  pull_request:
+    paths:
+      - 'news-core/globalNewsExpansionCatalog.ts'
+      - 'news-core/globalNewsOfficialSources.ts'
+      - 'news-core/tests/globalNewsExpansionCatalog.test.ts'
+      - 'scripts/news-expansion-probe.ts'
+      - 'news-core/tests/globalNewsExpansionPg17.test.ts'
+      - 'supabase/migrations/*news*.sql'
+      - '.github/workflows/news-expansion-candidates.yml'
+      - 'package-lock.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Catalog, approval, parser and metadata-only persistence regressions
+        run: npx tsx --test news-core/tests/globalNewsExpansionCatalog.test.ts
+      - name: Live read-only receipts per candidate (not activation)
+        env:
+          SEC_USER_AGENT: 'SYNTRAKE candidate discovery CI/1.0 security@syntrake.com'
+        run: npx tsx scripts/news-expansion-probe.ts
+
+  candidate-pg17:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: syntrake_news_ci
+        options: >-
+          --health-cmd "pg_isready -U postgres -d syntrake_news_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+        ports:
+          - 5432:5432
+    env:
+      NEWS_DATABASE_URL: postgres://postgres:postgres@localhost:5432/syntrake_news_ci
+      RUN_GLOBAL_NEWS_EXPANSION: "1"
+      NEWS_CANDIDATE_PG17_IDS: 'us-edgar-financial-filings,us-edgar-fund-filings,us-eia-energy,us-ftc-competition,us-ftc-consumer,us-ftc-hsr,eu-ecb-blog,us-fed-speeches,us-nvidia-press,ww-bis-statistics,us-amd-ir,us-coca-cola-ir,eu-toyota-newsroom'
+      SEC_USER_AGENT: 'SYNTRAKE candidate persistence CI/1.0 security@syntrake.com'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Install existing News migrations into disposable CI PG17
+        shell: bash
+        run: |
+          set -euo pipefail
+          cid="$(docker ps --filter 'ancestor=postgres:17' --format '{{.ID}}' | head -n 1)"
+          test -n "$cid"
+          docker exec "$cid" psql -U postgres -d syntrake_news_ci -v ON_ERROR_STOP=1 -c "alter system set track_commit_timestamp = on"
+          docker restart "$cid"
+          for i in $(seq 1 30); do docker exec "$cid" pg_isready -U postgres -d syntrake_news_ci >/dev/null 2>&1 && break; sleep 1; done
+          docker exec "$cid" psql -U postgres -d syntrake_news_ci -Atc "show track_commit_timestamp" | grep -qx on
+          for migration in supabase/migrations/*news*.sql; do
+            docker exec -i "$cid" psql -U postgres -d syntrake_news_ci -v ON_ERROR_STOP=1 < "$migration"
+          done
+      - name: Real samples, durable persistence, replay and N5 readback of fetch-proven candidates
+        run: npx tsx --test --test-timeout=420000 news-core/tests/globalNewsExpansionPg17.test.ts

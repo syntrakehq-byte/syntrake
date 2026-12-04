@@ -9,11 +9,14 @@ import { NewsConsumptionApiV1 } from "../n5Api";
 import { registerGlobalTarget, runNewsExecutorOnce } from "../autonomousExecutor";
 import { fetchAndParseRegisteredSource } from "../globalNewsCollector";
 import { NEWS_EXPANSION_OFFICIAL_CANDIDATES_V1 } from "../globalNewsOfficialSources";
+import { resolveApprovedNewsExpansionV1 } from "../globalNewsExpansionCatalog";
 import type { GlobalNewsRegistryEntry } from "../globalNewsRegistry";
 import type { GlobalNewsItem } from "../globalNewsAdapter";
 
 const DB_URL = process.env.NEWS_DATABASE_URL ?? process.env.TEST_DATABASE_URL;
 const enabled = process.env.RUN_GLOBAL_NEWS_EXPANSION === "1";
+const candidateIds = process.env.NEWS_CANDIDATE_PG17_IDS;
+const testSources = candidateIds ? resolveApprovedNewsExpansionV1(candidateIds) : NEWS_EXPANSION_OFFICIAL_CANDIDATES_V1;
 
 test("new official publishers: live RSS to PostgreSQL 17 to N5 with source-specific evidence", {
   skip: !enabled || !DB_URL ? "RUN_GLOBAL_NEWS_EXPANSION=1 and real PG17 required" : false,
@@ -32,7 +35,7 @@ test("new official publishers: live RSS to PostgreSQL 17 to N5 with source-speci
     assert.ok(version.startsWith("17."), "PostgreSQL 17 required");
     // This is a replay-safe CI schema, never a production migration.
     await admin.query(await readFile(new URL("../../supabase/migrations/20261117200000_news_core_ng8_operational_state.sql", import.meta.url), "utf8"));
-    for (const base of NEWS_EXPANSION_OFFICIAL_CANDIDATES_V1) {
+    for (const base of testSources) {
       const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
       const source: GlobalNewsRegistryEntry = {
         ...base,
@@ -44,8 +47,10 @@ test("new official publishers: live RSS to PostgreSQL 17 to N5 with source-speci
       let persisted = 0;
       let stage = "FETCH";
       try {
-        items = await fetchAndParseRegisteredSource(source);
-        assert.ok(items.length > 0, "feed returned zero valid items");
+        const fetched = await fetchAndParseRegisteredSource(source);
+        assert.ok(fetched.length > 0, "feed returned zero valid items");
+        // Bounded real sample for candidate integration; this is not full-feed coverage.
+        items = candidateIds ? fetched.slice(0, 10) : fetched;
         assert.ok(items.every(item => item.sourceId === source.sourceId));
         stage = "REGISTER";
         await registerGlobalTarget(store, source);
@@ -62,6 +67,11 @@ test("new official publishers: live RSS to PostgreSQL 17 to N5 with source-speci
           "select count(*)::int count from news_core.publications where source_id=$1", [source.sourceId],
         )).rows[0].count;
         assert.ok(count > 0, "no publication persisted");
+        if (candidateIds) {
+          assert.equal(count, new Set(items.map(item => item.publicationId)).size, "candidate sample persistence incomplete");
+          const excerptCount = (await admin.query<{ count: number }>("select count(*)::int count from news_core.publications where source_id=$1 and content_excerpt is not null", [source.sourceId])).rows[0].count;
+          assert.equal(excerptCount, 0, "metadata-only candidate must not store excerpts");
+        }
         persisted = count;
         stage = "REPLAY";
         await admin.query("update news_core.collection_targets set next_run_at=clock_timestamp(),lease_until=null where collection_scope_key=$1", [source.checkpointScope]);
@@ -80,7 +90,10 @@ test("new official publishers: live RSS to PostgreSQL 17 to N5 with source-speci
         // Query only at real database clock time. N1's PIT visibility frontier
         // may intentionally lag behind commit; never use future cutoffs.
         let n5Count = 0;
-        for (let attempt = 0; attempt < 50; attempt += 1) {
+        // Production finalization guard publishes at transaction start + 5.25s.
+        // Allow real time to pass, without advancing the PIT cutoff into the future.
+        const readDeadline = Date.now() + 15_000;
+        while (Date.now() < readDeadline) {
           const cutoff = (await admin.query<{ cutoff: string }>(
             "select clock_timestamp()::timestamptz::text cutoff",
           )).rows[0].cutoff;
@@ -90,13 +103,12 @@ test("new official publishers: live RSS to PostgreSQL 17 to N5 with source-speci
           );
           if (page.status !== "AVAILABLE") throw new Error("NEWS_EXPANSION_N5_UNAVAILABLE");
           n5Count = page.data.length;
-          if (n5Count > 0) {
-            assert.ok(page.data.every(row => row.sourceId === source.sourceId));
-            break;
-          }
+          assert.ok(page.data.every(row => row.sourceId === source.sourceId));
+          if (candidateIds) assert.ok(page.data.every(row => row.contentExcerpt === null && row.rightsMode === "METADATA_ONLY"));
+          if (n5Count === Math.min(count, 10)) break;
           await new Promise(resolve => setTimeout(resolve, 100));
         }
-        if (n5Count === 0) throw new Error("NEWS_EXPANSION_N5_PIT_NOT_VISIBLE");
+        assert.equal(n5Count, Math.min(count, 10), "NEWS_EXPANSION_N5_PIT_NOT_VISIBLE");
         results.push({ sourceId: base.sourceId, status: "PASS", stage: "COMPLETE", items: items.length, persisted, n5: n5Count, error: null, pgCode: null });
       } catch (error) {
         const raw = error instanceof Error ? error.message : "UNKNOWN";
