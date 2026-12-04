@@ -129,3 +129,29 @@ test("repeated and concurrent discovery shares a bounded short-lived result with
   await market.discover("Microsoft");
   assert.equal(counters.searches,2);
 });
+
+test("FX requests a bounded prior UTC window, never accepts future/current/out-of-range dates", async () => {
+  const instrument = { kind:"FX" as const, symbol:"USD/EUR", mic:null, currency:"EUR", name:"USD/EUR" };
+  const now = new Date("2026-12-04T20:20:00Z");
+  const bar = (datetime: string, close: string) => ({datetime,open:close,high:close,low:close,close});
+  let calls = 0;
+  const core = (values: ReturnType<typeof bar>[]) => createDynamicMarketGateway({
+    env, clock:()=>now, transport:async url=>{
+      calls++;
+      const params = new URL(url).searchParams;
+      assert.equal(params.get("symbol"), "USD/EUR");
+      assert.equal(params.get("start_date"), "2026-11-30");
+      assert.equal(params.get("end_date"), "2026-12-03");
+      assert.equal(params.get("outputsize"), "4");
+      return Response.json({status:"ok",meta:{symbol:"USD/EUR",interval:"1day",type:"Physical Currency"},values});
+    },
+  });
+  const result = await core([bar("2026-12-03","0.85"),bar("2026-12-02","0.84")]).readInstrument(instrument);
+  assert.equal(result.marketDate,"2026-12-03");
+  assert.equal(result.price,"0.85");
+  assert.equal(calls,1);
+  for (const date of ["2026-12-05","2026-12-04","2026-11-29"]) {
+    await assert.rejects(core([bar(date,"0.85")]).readInstrument(instrument),/INVALID_PROVIDER_RESPONSE/);
+  }
+  assert.equal(calls,4);
+});

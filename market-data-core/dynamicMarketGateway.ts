@@ -271,8 +271,17 @@ export function createDynamicMarketGateway(input: Readonly<{
     let pending = inflight.get(cacheKey);
     if (!pending) {
       pending = (async () => {
+        // FX daily bars use UTC. A provider may label its active session with
+        // tomorrow's date: explicitly request only prior UTC dates instead of
+        // asking for the latest two observations. Keep the existing age bound.
+        const fxDate = Date.parse(localMarketDate(now(), "UTC") + "T00:00:00Z");
+        const fxRange = instrument.kind === "FX" ? {
+          startDate: new Date(fxDate - MAX_DAILY_CLOSE_AGE_DAYS * 86400000).toISOString().slice(0, 10),
+          endDate: new Date(fxDate - 86400000).toISOString().slice(0, 10),
+        } : undefined;
         const series: DailySeries = await (input.fetchSeries ?? fetchPersonalReleaseDailySeries)({
-          env: input.env, instrument, outputSize: 2, checkoutSha: sha,
+          env: input.env, instrument, outputSize: fxRange ? MAX_DAILY_CLOSE_AGE_DAYS : 2, checkoutSha: sha,
+          ...fxRange,
           ...(input.transport ? { transport: input.transport } : {}),
           ...(input.clock ? { clock: input.clock } : {}),
           rights: { policyId: "market-authenticated-readthrough", display: true, retentionUntil: null },
@@ -281,7 +290,8 @@ export function createDynamicMarketGateway(input: Readonly<{
           throw new MarketDataError("INVALID_PROVIDER_RESPONSE");
         }
         const localDate = localMarketDate(now(), series.exchangeTimezone);
-        if (series.candles.some(bar => bar.marketDate > localDate)) {
+        if (series.candles.some(bar => bar.marketDate > localDate ||
+            (fxRange && (bar.marketDate < fxRange.startDate || bar.marketDate > fxRange.endDate)))) {
           throw new MarketDataError("INVALID_PROVIDER_RESPONSE");
         }
         const candle = [...series.candles].reverse().find(bar => recentCompletedDate(bar.marketDate, localDate));
