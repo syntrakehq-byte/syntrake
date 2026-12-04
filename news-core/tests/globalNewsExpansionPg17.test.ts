@@ -90,7 +90,10 @@ test("new official publishers: live RSS to PostgreSQL 17 to N5 with source-speci
         // Query only at real database clock time. N1's PIT visibility frontier
         // may intentionally lag behind commit; never use future cutoffs.
         let n5Count = 0;
-        for (let attempt = 0; attempt < 50; attempt += 1) {
+        // Production finalization guard publishes at transaction start + 5.25s.
+        // Allow real time to pass, without advancing the PIT cutoff into the future.
+        const readDeadline = Date.now() + 15_000;
+        while (Date.now() < readDeadline) {
           const cutoff = (await admin.query<{ cutoff: string }>(
             "select clock_timestamp()::timestamptz::text cutoff",
           )).rows[0].cutoff;
@@ -100,13 +103,12 @@ test("new official publishers: live RSS to PostgreSQL 17 to N5 with source-speci
           );
           if (page.status !== "AVAILABLE") throw new Error("NEWS_EXPANSION_N5_UNAVAILABLE");
           n5Count = page.data.length;
-          if (n5Count > 0) {
-            assert.ok(page.data.every(row => row.sourceId === source.sourceId));
-            break;
-          }
+          assert.ok(page.data.every(row => row.sourceId === source.sourceId));
+          if (candidateIds) assert.ok(page.data.every(row => row.contentExcerpt === null && row.rightsMode === "METADATA_ONLY"));
+          if (n5Count === Math.min(count, 10)) break;
           await new Promise(resolve => setTimeout(resolve, 100));
         }
-        if (n5Count === 0) throw new Error("NEWS_EXPANSION_N5_PIT_NOT_VISIBLE");
+        assert.equal(n5Count, Math.min(count, 10), "NEWS_EXPANSION_N5_PIT_NOT_VISIBLE");
         results.push({ sourceId: base.sourceId, status: "PASS", stage: "COMPLETE", items: items.length, persisted, n5: n5Count, error: null, pgCode: null });
       } catch (error) {
         const raw = error instanceof Error ? error.message : "UNKNOWN";
