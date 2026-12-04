@@ -17,6 +17,8 @@ export type NewsRightsModeV1 = "METADATA_ONLY" | "PERMITTED_TEXT";
 export type GlobalNewsPublicationV1 = Readonly<{
   publicationRevisionId: string;
   publicationId: string;
+  /** Original registered source, when available in the N5 revision. */
+  sourceId?: string;
   revisionNo: number;
   title: string;
   publishedAt: string | null;
@@ -62,6 +64,7 @@ function publication(row: NewsPublicationRevision): GlobalNewsPublicationV1 {
   return {
     publicationRevisionId: row.publicationRevisionId,
     publicationId: row.publicationId,
+    ...(row.sourceId ? { sourceId: row.sourceId } : {}),
     revisionNo: row.revisionNo,
     title: row.title,
     publishedAt: row.publishedAt,
