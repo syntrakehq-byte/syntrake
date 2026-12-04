@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { drainFactualBacklog, registerGlobalTarget, runNewsExecutorOnce } from "./autonomousExecutor";
-import { NEWS_OFFICIAL_PLUS_DAILY_NEWS_V1 } from "./globalNewsOfficialSources";
+import { resolveDailyNewsSourcesV1 } from "./globalNewsOfficialSources";
 import type { GlobalNewsRegistryEntry } from "./globalNewsRegistry";
 import { NewsFactualPipelineV1 } from "./factualPipeline";
 import { PostgresNewsStore } from "./postgresStore";
@@ -183,7 +183,7 @@ export async function refreshPersistedSiteNews(userId: string, mode: "SITE" | "P
       "select source_id from news_core.global_operational_state where last_success_at is not null order by last_success_at",
     );
     const successOrder = new Map(health.rows.map((row, index) => [row.source_id, index]));
-    const sources = [...NEWS_OFFICIAL_PLUS_DAILY_NEWS_V1].sort((left, right) =>
+    const sources = [...resolveDailyNewsSourcesV1(process.env.NEWS_ADDITIONAL_SOURCE_IDS)].sort((left, right) =>
       (successOrder.get(left.sourceId) ?? -1) - (successOrder.get(right.sourceId) ?? -1));
     const collectionDeadline = AbortSignal.any([deadline, AbortSignal.timeout(36_000)]);
     return await collectThenProcessFacts(

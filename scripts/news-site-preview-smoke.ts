@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readNewsN5ForSite } from "../news-core/siteNewsN5";
-import { NEWS_OFFICIAL_PLUS_DAILY_NEWS_V1 } from "../news-core/globalNewsOfficialSources";
+import { resolveDailyNewsSourcesV1 } from "../news-core/globalNewsOfficialSources";
 import { readInvestingNewsV1, readTradingNewsV1, readEngineNewsEvidenceV1, readEngineNewsHealthV1 } from "../news-core/engineNewsReader";
 import { refreshPersistedSiteNews } from "../news-core/siteNewsManualRefresh";
 
@@ -24,7 +24,7 @@ async function main(): Promise<void> {
     assert.notEqual(result.status, "UNAVAILABLE", "NEWS_PRODUCTION_FACTUAL_ACCEPTANCE_UNAVAILABLE");
     console.log("NEWS_PRODUCTION_FACTUAL_ACCEPTANCE", { status: result.status });
   }
-  const sourceIds = NEWS_OFFICIAL_PLUS_DAILY_NEWS_V1.map(source => source.sourceId);
+  const sourceIds = resolveDailyNewsSourcesV1(process.env.NEWS_ADDITIONAL_SOURCE_IDS).map(source => source.sourceId);
   const rows = await readNewsN5ForSite({
     connectionString: process.env.NEWS_READER_DATABASE_URL ?? "",
     tlsCaPem: process.env.NEWS_READER_CA_PEM ?? "",

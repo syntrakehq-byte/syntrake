@@ -1,6 +1,7 @@
 import { NEWS_DAILY_EDITORIAL_CANDIDATES_V1 } from "./globalNewsEditorialSources";
 import { GDELT_WORLD_INDEX_V1 } from "./globalNewsAggregator";
 import { createGlobalNewsRegistry, type GlobalNewsRegistryEntry } from "./globalNewsRegistry";
+import { resolveApprovedNewsExpansionV1 } from "./globalNewsExpansionCatalog";
 
 /**
  * Public RSS source candidates for the global News Core.
@@ -65,15 +66,20 @@ export const NEWS_OFFICIAL_PLUS_DAILY_NEWS_V1 = createGlobalNewsRegistry([
   ...NEWS_DAILY_EDITORIAL_CANDIDATES_V1,
 ]).entries;
 
+/** Single source selection for the site, manual refresh and staged acceptance. */
+export function resolveDailyNewsSourcesV1(approvedSourceIds?: string): readonly GlobalNewsRegistryEntry[] {
+  return createGlobalNewsRegistry([...NEWS_OFFICIAL_PLUS_DAILY_NEWS_V1, ...resolveApprovedNewsExpansionV1(approvedSourceIds)]).entries;
+}
+
 /** Fail-closed runtime profile selection; the default remains unchanged. */
 export function resolveGlobalNewsWorkerSources(
-  config: Readonly<{ profile?: string; json?: string }>,
+  config: Readonly<{ profile?: string; json?: string; approvedSourceIds?: string }>,
 ): readonly GlobalNewsRegistryEntry[] {
   if (config.profile && config.json) throw new Error("NEWS_GLOBAL_SOURCES_CONFIG_CONFLICT");
   if (config.profile) {
     if (config.profile === "official-expanded-v1") return NEWS_OFFICIAL_EXPANDED_PROFILE_V1;
     if (config.profile === "official-plus-world-index-v1") return NEWS_OFFICIAL_PLUS_WORLD_INDEX_V1;
-    if (config.profile === "official-plus-daily-news-v1") return NEWS_OFFICIAL_PLUS_DAILY_NEWS_V1;
+    if (config.profile === "official-plus-daily-news-v1") return resolveDailyNewsSourcesV1(config.approvedSourceIds);
     throw new Error("NEWS_GLOBAL_SOURCES_PROFILE_INVALID");
   }
   if (!config.json) return [];

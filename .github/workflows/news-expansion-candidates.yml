@@ -1,0 +1,32 @@
+name: news-expansion-candidates
+on:
+  pull_request:
+    paths:
+      - 'news-core/globalNewsExpansionCatalog.ts'
+      - 'news-core/globalNewsOfficialSources.ts'
+      - 'news-core/tests/globalNewsExpansionCatalog.test.ts'
+      - 'scripts/news-expansion-probe.ts'
+      - '.github/workflows/news-expansion-candidates.yml'
+      - 'package-lock.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Catalog, approval, parser and metadata-only persistence regressions
+        run: npx tsx --test news-core/tests/globalNewsExpansionCatalog.test.ts
+      - name: Live read-only receipts per candidate (not activation)
+        env:
+          SEC_USER_AGENT: 'SYNTRAKE candidate discovery CI/1.0 security@syntrake.com'
+        run: npx tsx scripts/news-expansion-probe.ts

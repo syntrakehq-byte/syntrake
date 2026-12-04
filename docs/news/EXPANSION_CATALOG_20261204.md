@@ -1,0 +1,28 @@
+# News Core expansion — source candidates, not activated
+
+20 additional publisher-declared feed channels, 30 total including the existing 10. No new provider subscription, daemon or database schema. New candidates are disabled by default; the same site/manual/worker profile can select a reviewed subset using NEWS_ADDITIONAL_SOURCE_IDS. A candidate URL is not evidence that the endpoint currently responds, the parser accepts all items, or use is licensed. Candidate receipts intentionally report individual failures; successful fetches must still pass isolated PostgreSQL persistence, replay, N5, and rights review before operator approval. Metadata only; no new factual-document host allowlists. Corporate press releases are issuer statements, not independently verified facts. SEC EDGAR public filings are available for reuse subject to fair access; existing secAdapter supports CIK-specific filings but dynamic instrument-to-CIK resolution and on-demand selection still require separate verified identity and integration work. Google News, Reuters, Bloomberg, and Yahoo Finance are not added without appropriate terms. GDELT remains the existing unproven opt-in index.
+
+| ID | Publisher | Official feed directory |
+|---|---|---|
+| us-edgar-financial-filings | SEC EDGAR financial filings | https://www.sec.gov/data-research/structured-data/structured-disclosure-rss-feeds |
+| us-edgar-fund-filings | SEC EDGAR fund filings | https://www.sec.gov/data-research/structured-data/structured-disclosure-rss-feeds |
+| us-eia-energy | EIA Today in Energy | https://www.eia.gov/tools/rssfeeds/ |
+| us-eia-press | EIA press releases | https://www.eia.gov/tools/rssfeeds/ |
+| us-ftc-competition | FTC competition | https://www.ftc.gov/news-events/stay-connected/ftc-rss-feeds |
+| us-ftc-consumer | FTC consumer protection | https://www.ftc.gov/news-events/stay-connected/ftc-rss-feeds |
+| us-ftc-hsr | FTC merger early termination notices | https://www.ftc.gov/news-events/stay-connected/ftc-rss-feeds |
+| jp-boj-news | Bank of Japan | https://www.boj.or.jp/en/whatsnew/index.htm |
+| eu-ecb-blog | ECB blog | https://www.ecb.europa.eu/home/html/rss.es.html |
+| eu-ecb-operations | ECB market operations | https://www.ecb.europa.eu/home/html/rss.es.html |
+| us-fed-speeches | Federal Reserve speeches and testimony | https://www.federalreserve.gov/feeds/feeds.htm |
+| eu-eurostat-updates | Eurostat statistical releases | https://ec.europa.eu/eurostat/web/user-guides/data-browser/api-data-access/api-getting-started/catalogue-api |
+| ww-bis-statistics | BIS statistical releases | https://data.bis.org/help/tools |
+| au-apple-newsroom | Apple Newsroom Australia | https://www.apple.com/au/rss/ |
+| us-nvidia-press | NVIDIA press releases | https://investor.nvidia.com/investor-resources/rss/default.aspx |
+| eu-toyota-newsroom | Toyota Europe newsroom | https://newsroom.toyota.eu/?h=1 |
+| us-amd-ir | AMD investor relations | https://ir.amd.com/news-events/press-releases |
+| us-coca-cola-ir | Coca-Cola investor relations | https://investors.coca-colacompany.com/news-events/press-releases |
+| us-boeing-ir | Boeing investor relations | https://investors.boeing.com/investors/rss-feeds/default.aspx |
+| us-usda-nass | USDA agricultural statistics news | https://data.nass.usda.gov/Newsroom/Syndication/News/index.php |
+
+The 36-second collection deadline and three-source concurrency stay unchanged. Multiple manual refreshes may be necessary for a larger profile. Existing checkpoints and credentials are reused; no change to Production until candidate gates pass.
