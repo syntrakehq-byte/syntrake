@@ -179,6 +179,8 @@ export function createDynamicMarketGateway(input: Readonly<{
   sharedCache?: SharedMarketCache;
   clock?: () => Date;
 }>) {
+  const discoveries = new Map<string, { value: readonly DynamicMarketCandidate[]; until: number }>();
+  const discoveryInflight = new Map<string, Promise<readonly DynamicMarketCandidate[]>>();
   const cache = new Map<string, { quote: DynamicMarketQuote; until: number }>();
   const inflight = new Map<string, Promise<DynamicMarketQuote>>();
   const historyCache = new Map<string, { value: DynamicMarketHistory; until: number }>();
@@ -188,6 +190,22 @@ export function createDynamicMarketGateway(input: Readonly<{
   async function discover(search: string): Promise<readonly DynamicMarketCandidate[]> {
     const term = validSearchTerm(search);
     const { key, sha } = keyForPersonal(input.env);
+    const cacheKey = sha + ":" + term;
+    const cached = discoveries.get(cacheKey);
+    if (cached && cached.until > now()) return cached.value;
+    const pending = discoveryInflight.get(cacheKey);
+    if (pending) return pending;
+    const operation = fetchDiscovery(term, key, sha).then(value => {
+      if (discoveries.size >= MAX_CACHE_SIZE) discoveries.delete(discoveries.keys().next().value!);
+      discoveries.set(cacheKey, { value, until: now() + QUOTE_TTL_MS });
+      return value;
+    });
+    discoveryInflight.set(cacheKey, operation);
+    try { return await operation; }
+    finally { if (discoveryInflight.get(cacheKey) === operation) discoveryInflight.delete(cacheKey); }
+  }
+
+  async function fetchDiscovery(term: string, key: string, sha: string): Promise<readonly DynamicMarketCandidate[]> {
     const source = {
       providerKey: "TWELVE_DATA",
       snapshotId: "on-demand-" + sha.slice(0, 12), snapshotVersion: "1",
@@ -217,7 +235,7 @@ export function createDynamicMarketGateway(input: Readonly<{
       });
       if (output.length >= 20) break;
     }
-    return output;
+    return Object.freeze(output.map(item => Object.freeze(item)));
   }
 
   /**

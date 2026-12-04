@@ -114,3 +114,18 @@ test("daily quote excludes current local date, fails closed for stale and future
   await assert.rejects(core([bar("2026-11-04", "100")]).readInstrument(instrument), /PROVIDER_UNAVAILABLE/);
   await assert.rejects(core([bar("2026-11-10", "120"), bar("2026-11-06", "100")]).readInstrument(instrument), /INVALID_PROVIDER_RESPONSE/);
 });
+
+
+test("repeated and concurrent discovery shares a bounded short-lived result without extra provider credits", async () => {
+  const counters = { searches: 0, prices: 0 };
+  let timestamp = Date.parse("2026-11-09T12:00:00Z");
+  const market = createDynamicMarketGateway({ env, transport: transportWith(counters), clock: () => new Date(timestamp) });
+  const [a,b] = await Promise.all([market.discover("Microsoft"), market.discover("Microsoft")]);
+  assert.deepEqual(a,b);
+  assert.equal(counters.searches,1);
+  assert.deepEqual(await market.discover("Microsoft"),a);
+  assert.equal(counters.searches,1);
+  timestamp += 60_001;
+  await market.discover("Microsoft");
+  assert.equal(counters.searches,2);
+});
