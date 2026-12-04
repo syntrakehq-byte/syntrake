@@ -36,6 +36,11 @@ function request(raw:unknown,options?:{origin?:string;type?:string}):Request{
 }
 test("R2-C4: direct private login, exact preview ref, and strong TLS trust are mandatory",()=>{
   assert.equal(isR2C4PrivateWriteReady(env),true);
+  const ic1 = {...env,VERCEL_GIT_COMMIT_REF:"candidate/investing-r2-ic1-observation"};
+  assert.equal(isR2C4PrivateWriteReady(ic1),true);
+  assert.equal(isR2C4PrivateWriteReady({...ic1,SYNTRAKE_ONBOARDING_APPROVED_PREVIEW_SHA:"2222222222222222222222222222222222222222"}),false);
+  assert.equal(isR2C4PrivateWriteReady({...ic1,VERCEL_GIT_COMMIT_REF:"candidate/investing-r2-ic1-observation-other"}),false);
+  assert.equal(isR2C4PrivateWriteReady({...ic1,VERCEL_ENV:"production"}),false);
   for(const bad of [
     {...env,VERCEL_ENV:"production"},
     {...env,VERCEL_GIT_COMMIT_REF:"main"},

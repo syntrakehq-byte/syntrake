@@ -60,9 +60,21 @@ test("N-G8 real multisource executor persists, replays, fences and exposes state
     const stale = await store.readGlobalOperationalState(sources[0].sourceId, sources[0].checkpointScope);
     assert.equal(stale?.health, "HEALTHY"); assert.equal(stale?.effective_health, "STALE");
     const api = new NewsConsumptionApiV1({ news: store, factual: readerFactual }, "0123456789abcdef", "ng8-reader-credential");
-    const asOf = (await admin.query<{ cutoff: string }>("select clock_timestamp()::timestamptz::text cutoff")).rows[0].cutoff;
-    const page = await api.discoverNews({ serviceId: "news_reader", credential: "ng8-reader-credential" }, { asOf, filters: { sourceIds: sources.map(item => item.sourceId) }, limit: 5 });
-    assert.equal(page.status, "AVAILABLE"); assert.ok(page.data.length > 0); assert.ok(page.data.every(row => sources.some(entry => entry.sourceId === row.sourceId)));
+    // N1 intentionally delays the visibility frontier beyond commit. Read at
+    // real database time and wait for the guarded frontier, never a future cutoff.
+    const expected = Math.min(5, firstCounts.rows.reduce((total,row) => total + row.n, 0));
+    const deadline = Date.now() + 15_000;
+    let visible = 0;
+    while (Date.now() < deadline) {
+      const asOf = (await admin.query<{ cutoff: string }>("select clock_timestamp()::timestamptz::text cutoff")).rows[0].cutoff;
+      const page = await api.discoverNews({ serviceId: "news_reader", credential: "ng8-reader-credential" }, { asOf, filters: { sourceIds: sources.map(item => item.sourceId) }, limit: 5 });
+      assert.equal(page.status, "AVAILABLE");
+      assert.ok(page.data.every(row => sources.some(entry => entry.sourceId === row.sourceId)));
+      visible = page.data.length;
+      if (visible === expected) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.equal(visible, expected, "N-G8 committed publications must become PIT-visible at real clock time");
     const failing = source(`ng8-failing-${suffix}`, "BoE", "https://www.bankofengland.co.uk/rss/news");
     await registerGlobalTarget(store, failing);
     await assert.rejects(runNewsExecutorOnce({ store, workerId: `ng8-failing-${suffix}`, secUserAgent: userAgent, globalSources: [failing], globalRetrieve: async () => { throw new Error("GLOBAL_NEWS_SOURCE_FAILED"); }, collectionScopeKey: failing.checkpointScope }));

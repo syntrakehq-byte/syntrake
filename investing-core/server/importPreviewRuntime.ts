@@ -56,3 +56,10 @@ export function makeImportPool(env: Env): Pool {
     idleTimeoutMillis: 2000, allowExitOnIdle: true,
   });
 }
+
+
+export function isPortfolioObservationReady(env: Env): boolean {
+  return env.VERCEL_ENV === "preview" && isR2DImportReady(env) &&
+    !!env.INVESTING_OBSERVATION_APPROVED_SHA &&
+    env.INVESTING_OBSERVATION_APPROVED_SHA === env.VERCEL_GIT_COMMIT_SHA;
+}
