@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import test from "node:test";
+import { gzipSync, deflateSync, brotliCompressSync } from "node:zlib";
 import { assertSafeExternalUrl, fetchPinnedHttpsForControlledTest, fetchSafeExternal } from "../sourceSecurity";
 
 const execFile = promisify(execFileCallback);
@@ -125,6 +126,31 @@ test("BL2 no-body status responses produce empty Responses", async () => {
         const port = (server.address() as { port: number }).port;
         const result = await fetchPinnedHttpsForControlledTest("https://data.sec.gov/no-body", "127.0.0.1", 4, port, cert.certificate);
         assert.equal(result.status, status); assert.equal(await result.text(), "");
+      } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+    }
+  } finally { await rm(cert.directory, { recursive: true, force: true }); }
+});
+
+
+test("compressed source responses enforce the decoded size limit for gzip, deflate and br", async () => {
+  const cert = await testCertificate();
+  try {
+    const oversized = Buffer.alloc(5 * 1024 * 1024 + 1, 65);
+    const encoders = { gzip: gzipSync, deflate: deflateSync, br: brotliCompressSync };
+    for (const [encoding, compress] of Object.entries(encoders)) {
+      const small = compress(Buffer.from("valid source"));
+      const large = compress(oversized);
+      assert.ok(large.length < 5 * 1024 * 1024);
+      const server = https.createServer({ key: cert.key, cert: cert.certificate }, (request, response) => {
+        response.setHeader("content-encoding", encoding);
+        response.end(request.url === "/large" ? large : small);
+      });
+      await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => resolve()); });
+      try {
+        const port = (server.address() as { port: number }).port;
+        const fetchPath = (path: string) => fetchPinnedHttpsForControlledTest("https://data.sec.gov/" + path, "127.0.0.1", 4, port, cert.certificate);
+        assert.equal(await (await fetchPath("small")).text(), "valid source");
+        await assert.rejects(fetchPath("large"), /NEWS_SOURCE_RESPONSE_TOO_LARGE/);
       } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
     }
   } finally { await rm(cert.directory, { recursive: true, force: true }); }

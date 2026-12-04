@@ -55,7 +55,10 @@ test("N-G8 real multisource executor persists, replays, fences and exposes state
     const secondCounts = await admin.query<{ source_id: string; n: number }>("select source_id,count(*)::int n from news_core.publications where source_id=any($1::text[]) group by source_id", [sources.map(item => item.sourceId)]);
     assert.deepEqual(secondCounts.rows.sort((a, b) => a.source_id.localeCompare(b.source_id)), firstCounts.rows.sort((a, b) => a.source_id.localeCompare(b.source_id)), "replay must not duplicate publications");
     const state = await store.readGlobalOperationalState(sources[0].sourceId, sources[0].checkpointScope);
-    assert.ok(state); assert.equal(Number(state.cycles), 2); assert.equal(state.coverage, "KNOWN"); assert.equal(state.health, "HEALTHY");
+    assert.ok(state); assert.equal(Number(state.cycles), 2); assert.equal(state.coverage, "KNOWN"); assert.equal(state.health, "HEALTHY"); assert.equal(state.effective_health, "HEALTHY");
+    await admin.query("update news_core.global_operational_state set last_success_at=clock_timestamp()-interval '25 hours' where source_id=$1 and collection_scope_key=$2", [sources[0].sourceId, sources[0].checkpointScope]);
+    const stale = await store.readGlobalOperationalState(sources[0].sourceId, sources[0].checkpointScope);
+    assert.equal(stale?.health, "HEALTHY"); assert.equal(stale?.effective_health, "STALE");
     const api = new NewsConsumptionApiV1({ news: store, factual: readerFactual }, "0123456789abcdef", "ng8-reader-credential");
     const asOf = (await admin.query<{ cutoff: string }>("select clock_timestamp()::timestamptz::text cutoff")).rows[0].cutoff;
     const page = await api.discoverNews({ serviceId: "news_reader", credential: "ng8-reader-credential" }, { asOf, filters: { sourceIds: sources.map(item => item.sourceId) }, limit: 5 });

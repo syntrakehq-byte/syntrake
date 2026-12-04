@@ -11,9 +11,18 @@ const DEFAULT_TIMEOUT_MS = 20_000, MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 function decodeResponseBody(body: Buffer, contentEncoding: string | undefined): Buffer {
   const encoding = contentEncoding?.trim().toLowerCase();
   if (!encoding || encoding === "identity") return body;
-  if (encoding === "gzip") return gunzipSync(body);
-  if (encoding === "deflate") return inflateSync(body);
-  if (encoding === "br") return brotliDecompressSync(body);
+  // Bound allocation inside the decompressor, not only after decoding.
+  const options = { maxOutputLength: MAX_RESPONSE_BYTES };
+  try {
+    if (encoding === "gzip") return gunzipSync(body, options);
+    if (encoding === "deflate") return inflateSync(body, options);
+    if (encoding === "br") return brotliDecompressSync(body, options);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ERR_BUFFER_TOO_LARGE") {
+      throw new Error("NEWS_SOURCE_RESPONSE_TOO_LARGE");
+    }
+    throw error;
+  }
   throw new Error("NEWS_SOURCE_CONTENT_ENCODING_UNSUPPORTED");
 }
 
