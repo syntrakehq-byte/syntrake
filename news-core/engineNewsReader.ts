@@ -4,7 +4,7 @@ import { readNewsForAnalysisV1, type AnalysisNewsInputV1 } from "./analysisNewsC
 import type { NewsConsumerKindV1 } from "./consumerContracts";
 import { GlobalNewsApiV1 } from "./globalNewsApi";
 import { NewsConsumptionApiV1, type EventEvidenceInput, type NewsServiceAuthV1 } from "./n5Api";
-import { PostgresNewsStore } from "./postgresStore";
+import { PostgresNewsStore, GLOBAL_NEWS_EFFECTIVE_HEALTH_SQL } from "./postgresStore";
 import { PostgresFactualStore } from "./factualPersistence";
 import { assertNewsSiteReadRole, type NewsSiteReaderIdentityV1 } from "./siteNewsN5";
 
@@ -69,7 +69,7 @@ export function readEngineNewsEvidenceV1(consumer: NewsConsumerKindV1, input: Ev
  * owns its acceptable maximum age; an absent source is never healthy. */
 export function readEngineNewsHealthV1(consumer: NewsConsumerKindV1) {
   return withReader(consumer, async (_api, _auth, pool) => {
-    const result = await pool.query("select source_id,collection_scope_key,health,coverage,last_success_at,last_published_at,last_error_code from news_core.global_operational_state order by source_id,collection_scope_key");
+    const result = await pool.query(`select source_id,collection_scope_key,health,${GLOBAL_NEWS_EFFECTIVE_HEALTH_SQL} as effective_health,coverage,last_success_at,last_published_at,last_error_code from news_core.global_operational_state order by source_id,collection_scope_key`);
     return { observedAt: new Date().toISOString(), sources: result.rows.map(row => Object.fromEntries(
       Object.entries(row).map(([key, value]) => [key, value instanceof Date ? value.toISOString() : value]),
     )) };

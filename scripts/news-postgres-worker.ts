@@ -32,6 +32,7 @@ const factualPipeline = executionMode === "FACTUAL"
   : undefined;
 const globalSources = resolveGlobalNewsWorkerSources({
   profile: process.env.NEWS_GLOBAL_SOURCES_PROFILE,
+  approvedSourceIds: process.env.NEWS_ADDITIONAL_SOURCE_IDS,
   json: process.env.NEWS_GLOBAL_SOURCES_JSON,
 });
 console.log(`NEWS_GLOBAL_SOURCE_COUNT=${globalSources.length} profile=${process.env.NEWS_GLOBAL_SOURCES_PROFILE ? "named" : "custom-or-none"}`);
