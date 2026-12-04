@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { statementSchema, type AnnualStatement } from "./annualStatement";
 import { validateEnvelope, type DataEnvelope } from "./contracts";
+import { collectCapitalFacts, type SecCapitalInventory } from "./secCapitalFacts";
 
 export const SEC_ANNUAL_POLICY = "sec-public-filing-facts-current-read-v1";
 const mappingSchema = z.object({issuerId:z.uuid(),cik:z.string().regex(/^[0-9]{10}$/).refine(x=>x!=="0000000000"),
@@ -12,9 +13,10 @@ function obj(x:unknown):Obj {return x!==null&&typeof x==="object"&&!Array.isArra
 const day=z.iso.date();
 const time=z.iso.datetime({precision:3});
 const accession=z.string().regex(/^[0-9]{10}-[0-9]{2}-[0-9]{6}$/);
-type Filing={accn:string;reportDate:string;filed:string;acceptedAt:string;form:string};
+export type SecFiling={accn:string;reportDate:string;filed:string;acceptedAt:string;form:string};
+type Filing=SecFiling;
 function cikMatches(x:unknown,cik:string){return (typeof x==="number"&&Number.isSafeInteger(x)||typeof x==="string"&&/^[0-9]{1,10}$/.test(x))&&String(x).padStart(10,"0")===cik;}
-function filing(submissions:unknown,cik:string,observedAt:string):Filing{
+function filing(submissions:unknown,cik:string,observedAt:string,includeQuarterly=false):Filing{
   const root=obj(submissions);
   if(!cikMatches(root.cik,cik))throw Error("SEC_IDENTITY_MISMATCH");
   const recent=obj(obj(root.filings).recent);
@@ -24,7 +26,7 @@ function filing(submissions:unknown,cik:string,observedAt:string):Filing{
   const records:Filing[]=[];
   for(let i=0;i<count;i++){
     const [accn,reportDate,filed,acceptedAt,form]=fields.map(k=>(recent[k] as unknown[])[i]);
-    if(form!=="10-K"&&form!=="10-K/A")continue;
+    if(form!=="10-K"&&form!=="10-K/A"&&!(includeQuarterly&&(form==="10-Q"||form==="10-Q/A")))continue;
     if(!accession.safeParse(accn).success||!day.safeParse(reportDate).success||!day.safeParse(filed).success||typeof acceptedAt!=="string"||
        !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,3})?Z$/.test(acceptedAt)||
        !Number.isFinite(Date.parse(acceptedAt))||Date.parse(acceptedAt)>Date.parse(observedAt)||
@@ -32,7 +34,7 @@ function filing(submissions:unknown,cik:string,observedAt:string):Filing{
     records.push({accn:String(accn),reportDate:String(reportDate),filed:String(filed),acceptedAt:new Date(acceptedAt).toISOString(),form});
   }
   records.sort((a,b)=>b.reportDate.localeCompare(a.reportDate)||b.acceptedAt.localeCompare(a.acceptedAt));
-  const latest=records[0];if(!latest||latest.form!=="10-K")throw Error("SEC_LATEST_ANNUAL_UNRESOLVED");
+  const latest=records[0];if(!latest||(latest.form!=="10-K"&&!(includeQuarterly&&latest.form==="10-Q")))throw Error("SEC_LATEST_FILING_UNRESOLVED");
   return latest;
 }
 const revenueTags=["RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"] as const;
@@ -52,7 +54,7 @@ function value(gaap:Obj,tags:readonly string[],f:Filing,start:string|null,end:st
   const values=[...new Set(matches.map(x=>String(x.val)))];
   return values.length===1?values[0]:null;
 }
-type Evidence=Readonly<{current:DataEnvelope<AnnualStatement>;prior:DataEnvelope<AnnualStatement>|null;accession:string;filingAcceptedAt:string;observedAt:string}>;
+type Evidence=Readonly<{current:DataEnvelope<AnnualStatement>;prior:DataEnvelope<AnnualStatement>|null;accession:string;filingAcceptedAt:string;observedAt:string;capital:SecCapitalInventory|null}>;
 /** Caller must supply a server-reviewed issuer/CIK mapping, never a ticker guess or client-supplied identity. */
 export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:unknown,mapping:Mapping,observedAt:string):Evidence{
   const m=mappingSchema.parse(mapping);time.parse(observedAt);
@@ -83,8 +85,10 @@ export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:un
   const start=currentStarts[0];
   const priorEnd=new Date(Date.parse(start)-86400000).toISOString().slice(0,10);
   const priorStarts=starts(gaap,f,priorEnd);
+  let capital:SecCapitalInventory|null=null;
+  try { capital=collectCapitalFacts(root,m,filing(submissions,m.cik,observedAt,true),observedAt); } catch { /* No fallback to old capital or guessed facts. */ }
   return {current:make(start,f.reportDate),prior:priorStarts.length===1?make(priorStarts[0],priorEnd):null,
-    accession:f.accn,filingAcceptedAt:f.acceptedAt,observedAt};
+    accession:f.accn,filingAcceptedAt:f.acceptedAt,observedAt,capital};
 }
 type Transport=(url:string,init:RequestInit)=>Promise<Response>;
 async function readJson(url:string,ua:string,transport:Transport):Promise<unknown>{
