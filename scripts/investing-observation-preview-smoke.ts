@@ -51,7 +51,46 @@ async function main() {
   });
   assert.ok(isPersonalMarketReady(env), "IC1_PREVIEW_MARKET_GATE_NOT_READY");
   stage = "market-fx";
-  const core = createDynamicMarketGateway({ env });
+  const core = createDynamicMarketGateway({ env, transport: async (url, init) => {
+    const response = await fetch(url, init);
+    // Inspect only the bounded, non-secret shape of this single fixed FX request.
+    // No raw provider text, prices, URLs, headers or credentials in build logs.
+    try {
+      const reader = response.clone().body?.getReader();
+      if (reader) {
+        const decoder = new TextDecoder();
+        let size = 0, raw = "";
+        try {
+          while (true) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            size += chunk.value.byteLength;
+            if (size > 512000) { void reader.cancel(); throw new Error("OVERSIZE"); }
+            raw += decoder.decode(chunk.value, {stream:true});
+          }
+          raw += decoder.decode();
+        } finally { reader.releaseLock(); }
+        const body = JSON.parse(raw);
+        const meta = body?.meta;
+        const values = Array.isArray(body?.values) ? body.values : [];
+        const shape = (v: unknown) => v == null ? "missing" : typeof v;
+        const decimal = (v: unknown) => typeof v === "string" && /^(?:0|[1-9]\\d{0,17})(?:\\.\\d{1,12})?$/.test(v);
+        const safeDate = (v: unknown) => typeof v === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(v) ? v : "INVALID";
+        console.log("IC1_PREVIEW_FX_RESPONSE_SHAPE", {
+          http:response.status, ok:body?.status === "ok",
+          symbolMatches:meta?.symbol === "USD/EUR", intervalMatches:meta?.interval === "1day",
+          currency:meta?.currency == null ? "missing" : meta.currency === "USD" ? "base" : meta.currency === "EUR" ? "quote" : "other",
+          type:meta?.type === "Physical Currency" ? "physical" : meta?.type === "Forex" ? "forex" : shape(meta?.type),
+          timezone:meta?.exchange_timezone == null ? "missing" : typeof meta.exchange_timezone === "string" && ["UTC","Etc/UTC","America/New_York"].includes(meta.exchange_timezone) ? meta.exchange_timezone : "other",
+          count:values.length, bars:values.slice(0,2).map((v: Record<string,unknown>)=>({
+            date:safeDate(v?.datetime), ohlcStrings:["open","high","low","close"].every(k=>decimal(v?.[k])),
+            volume:shape(v?.volume),
+          })),
+        });
+      }
+    } catch { console.log("IC1_PREVIEW_FX_RESPONSE_SHAPE_UNAVAILABLE"); }
+    return response;
+  } });
   const batch = await readMarketDataForCoreConsumer({
     consumer: "INVESTING", interval: "1day",
     instruments: [{ kind: "FX", symbol: "USD/EUR", currency: "EUR", mic: null, name: "USD/EUR" }],
@@ -59,7 +98,8 @@ async function main() {
     async readInstrument(instrument) {
       try { return await core.readInstrument(instrument); }
       catch (error) {
-        console.error("IC1_PREVIEW_MARKET_READ_FAILED", error instanceof MarketDataError ? error.code : "UNCLASSIFIED");
+        console.error("IC1_PREVIEW_MARKET_READ_FAILED", error instanceof MarketDataError ? error.code : "UNCLASSIFIED",
+          error instanceof MarketDataError && /^(FX_META_(BODY|SYMBOL|INTERVAL|CURRENCY|TIMEZONE|TYPE)|DAILY_CLOSE_NOT_RECENT_OR_COMPLETE)$/.test(error.transportDiagnostic ?? "") ? error.transportDiagnostic : null);
         throw error;
       }
     },
