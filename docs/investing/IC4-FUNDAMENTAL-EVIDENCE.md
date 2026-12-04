@@ -1,0 +1,9 @@
+# Fundamental intelligence — first calculation boundary (IC4 preparatory)
+
+Depends on IC1 evidence acceptance; independent pure analytics only. IC2 mandate and IC3 empirical research gates remain outstanding. Reuses Market Core DataEnvelope rather than introducing another provider or feed. No source adapter for normalized audited annual statements is live. This module is not exposed as an API or UI and does not authorize an investment decision.
+
+The caller must supply a server-resolved issuer identity, a reviewed analysis/display rights policy, and point-in-time annual consolidated statements normalized into explicitly signed major-unit decimal strings (capex as positive outflow). Every accepted revision must be published, seen, ingested and known by cutoff. Reject future, incomplete, ambiguous or expired evidence; no fallback to zero. Reject mismatched issuer/currency/accounting basis or nonconsecutive fiscal periods for growth. Missing inputs remain unavailable individually.
+
+Outputs: operating and net margins, operating cash flow less capex, FCF margin, current ratio, debt less cash, comparable annual revenue growth. Ratios are fractions (0.25 = 25%), amounts in reporting currency. Six decimal places, integer arithmetic, nearest rounding with ties away from zero. These are descriptive metrics, not intrinsic value or expected return. Fixtures are synthetic for test only. No provider prices, statements, news text or account values are persisted.
+
+Next: validate issuer-to-filing identity and normalized statement coverage via existing Market Core; document release/revision evidence and rights; actual filing-level integration tests. ETF characteristics, macro vintages, valuation, benchmarks, investor mandate, risk and execution are separate gates, not implemented here. No new paid service.
