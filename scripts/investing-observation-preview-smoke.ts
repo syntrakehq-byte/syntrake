@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { isPortfolioObservationReady, makeImportPool } from "../investing-core/server/importPreviewRuntime";
 import { assertPreviewImportCatalogReady } from "../investing-core/server/verifyPreviewImportCatalog";
+import { createDynamicMarketGateway } from "../market-data-core/dynamicMarketGateway";
+import { isPersonalMarketReady } from "../market-data-core/personalMarketGate";
+import { readMarketDataForCoreConsumer } from "../market-data-core/consumerMarketService";
+import { MarketDataError } from "../market-data-core/identity";
+import { observeDeclaredCash } from "../investing-core/portfolio/declaredCashObservation";
 
 import { readInvestingNewsV1, readEngineNewsEvidenceV1 } from "../news-core/engineNewsReader";
 
@@ -35,6 +40,36 @@ async function main() {
     } finally { await db.query("rollback").finally(() => db.release()); }
     console.log("IC1_PREVIEW_TLS_LOGIN_CATALOG_PASS", env.VERCEL_GIT_COMMIT_SHA);
   } finally { await pool.end(); }
+
+  // Probe the same provider/consumer/decimal conversion path as the owned receipt.
+  // Synthetic 1 USD is an arithmetic fixture only: never write a user receipt.
+  stage = "market-config";
+  console.log("IC1_PREVIEW_MARKET_CONFIG", {
+    approvedShaMatches: env.SYNTRAKE_MARKET_APPROVED_SHA === env.VERCEL_GIT_COMMIT_SHA,
+    providerKeyPresent: Boolean(env.SYNTRAKE_TWELVE_DATA_API_KEY),
+    ready: isPersonalMarketReady(env),
+  });
+  assert.ok(isPersonalMarketReady(env), "IC1_PREVIEW_MARKET_GATE_NOT_READY");
+  stage = "market-fx";
+  const core = createDynamicMarketGateway({ env });
+  const batch = await readMarketDataForCoreConsumer({
+    consumer: "INVESTING", interval: "1day",
+    instruments: [{ kind: "FX", symbol: "USD/EUR", currency: "EUR", mic: null, name: "USD/EUR" }],
+  }, {
+    async readInstrument(instrument) {
+      try { return await core.readInstrument(instrument); }
+      catch (error) {
+        console.error("IC1_PREVIEW_MARKET_READ_FAILED", error instanceof MarketDataError ? error.code : "UNCLASSIFIED");
+        throw error;
+      }
+    },
+  });
+  assert.equal(batch.status, "AVAILABLE", "IC1_PREVIEW_MARKET_FX_UNAVAILABLE");
+  const quote = batch.results[0]?.data;
+  assert.ok(quote && quote.provider === "TWELVE_DATA", "IC1_PREVIEW_MARKET_PROVIDER_UNPROVEN");
+  const conversion = observeDeclaredCash({currency:"USD",minor:100n}, "EUR", new Date().toISOString(), quote);
+  assert.equal(conversion.status, "INDICATIVE", "IC1_PREVIEW_FX_CONVERSION_UNAVAILABLE");
+  console.log("IC1_PREVIEW_FX_PASS", { provider: quote.provider, marketDate: quote.marketDate, conversion: conversion.status });
 
   stage = "news";
   const asOf = new Date().toISOString();
