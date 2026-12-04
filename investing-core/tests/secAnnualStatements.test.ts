@@ -1,0 +1,50 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { normalizeSecAnnualStatements,readSecAnnualStatements,SEC_ANNUAL_POLICY } from "../../market-data-core/secAnnualStatements";
+import { analyzeAnnualFundamentals } from "../intelligence/fundamentalAnalysis";
+const mapping={issuerId:"11111111-1111-4111-8111-111111111111",cik:"0000320193",reportingCurrency:"USD" as const,identityEvidence:"Synthetic test mapping only"};
+const observedAt="2026-12-04T20:00:00.000Z";
+const accn="0000320193-26-000001";
+const filings={cik:"0000320193",filings:{recent:{accessionNumber:[accn],reportDate:["2025-12-31"],filingDate:["2026-02-01"],acceptanceDateTime:["2026-02-01T10:00:00.000Z"],form:["10-K"]}}};
+function fact(val:number,start:string|undefined,end="2025-12-31",accession=accn){
+  return {val,...(start?{start}:{}),end,accn:accession,form:"10-K",filed:"2026-02-01"};
+}
+function unit(...values:unknown[]){return {units:{USD:values}};}
+function company(){return {cik:320193,facts:{"us-gaap":{
+  RevenueFromContractWithCustomerExcludingAssessedTax:unit(fact(1000,"2025-01-01"),fact(800,"2024-01-01","2024-12-31"),fact(99999,"2025-01-01","2025-12-31","0000320193-25-000001")),
+  OperatingIncomeLoss:unit(fact(200,"2025-01-01")),NetIncomeLoss:unit(fact(-50,"2025-01-01")),
+  NetCashProvidedByUsedInOperatingActivities:unit(fact(300,"2025-01-01")),
+  PaymentsToAcquirePropertyPlantAndEquipment:unit(fact(100,"2025-01-01")),
+  AssetsCurrent:unit(fact(400,undefined)),LiabilitiesCurrent:unit(fact(200,undefined)),
+  CashAndCashEquivalentsAtCarryingValue:unit(fact(300,undefined)),
+}}};}
+test("exact accession, current observation, consolidated USD and comparable fiscal years feed analytics",()=>{
+  const e=normalizeSecAnnualStatements(company(),filings,mapping,observedAt);
+  assert.equal(e.current.asKnownAt,observedAt);assert.equal(e.current.sourceRefs[0].originalSourceId,accn);
+  const a=analyzeAnnualFundamentals(e.current,e.prior,{issuerId:mapping.issuerId,asOf:observedAt,observedAt,approvedRightsPolicyId:SEC_ANNUAL_POLICY});
+  assert.equal(a.status,"PARTIAL");assert.equal(a.metrics.operatingMargin.value,"0.200000");assert.equal(a.metrics.revenueGrowth.value,"0.250000");assert.equal(a.metrics.netDebt.value,null);
+});
+test("rejects different CIK, future filing, amended filing and ambiguous fiscal periods",()=>{
+  assert.throws(()=>normalizeSecAnnualStatements({...company(),cik:42},filings,mapping,observedAt),/SEC_IDENTITY_MISMATCH/);
+  const recent=filings.filings.recent;
+  for(const change of [{acceptanceDateTime:["2026-12-05T00:00:00.000Z"]},{form:["10-K/A"]}]){
+    assert.throws(()=>normalizeSecAnnualStatements(company(),{...filings,filings:{recent:{...recent,...change}}},mapping,observedAt));
+  }
+  const x=company();x.facts["us-gaap"].OperatingIncomeLoss=unit(fact(200,"2025-01-02"));
+  assert.throws(()=>normalizeSecAnnualStatements(x,filings,mapping,observedAt),/SEC_ANNUAL_PERIOD_UNRESOLVED/);
+});
+test("conflicting duplicate facts and unsafe integers become unavailable, not zero",()=>{
+  const x=company();x.facts["us-gaap"].OperatingIncomeLoss=unit(fact(200,"2025-01-01"),fact(201,"2025-01-01"));
+  x.facts["us-gaap"].AssetsCurrent=unit(fact(Number.MAX_SAFE_INTEGER+1,undefined));
+  const e=normalizeSecAnnualStatements(x,filings,mapping,observedAt);
+  assert.equal(e.current.value?.operatingIncome,null);assert.equal(e.current.value?.currentAssets,null);
+});
+test("uses fixed SEC endpoints, no redirects and exactly two calls",async()=>{
+  const seen:string[]=[];
+  const e=await readSecAnnualStatements(mapping,{userAgent:"SYNTRAKE Test security@syntrake.com",clock:()=>new Date(observedAt),transport:async(url,init)=>{
+    seen.push(url);assert.equal(init.redirect,"error");
+    return Response.json(seen.length===1?filings:company());
+  }});
+  assert.deepEqual(seen,["https://data.sec.gov/submissions/CIK0000320193.json","https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json"]);
+  assert.equal(e.accession,accn);
+});
