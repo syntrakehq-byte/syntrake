@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { analyzeAnnualFundamentals, type AnnualStatement } from "../intelligence/fundamentalAnalysis";
-const issuerId="ae901c72-589c-4a5d-8305-3e87b86f0dc8";
+const issuerId="11111111-1111-4111-8111-111111111111";
 const ctx={issuerId,asOf:"2026-12-04T20:00:00.000Z",observedAt:"2026-12-04T20:00:01.000Z",approvedRightsPolicyId:"annual-analysis"};
 const statement:AnnualStatement={issuerId,reportingCurrency:"USD",accountingBasis:"US_GAAP",
   periodStart:"2025-01-01",periodEnd:"2025-12-31",periodKind:"ANNUAL",scope:"CONSOLIDATED",
