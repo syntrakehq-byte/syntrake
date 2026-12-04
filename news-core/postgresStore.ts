@@ -35,6 +35,9 @@ export type GlobalOperationalState = Readonly<{
   observed: number; insertedPublications: number; lastPublishedAt?: string | null; lastErrorCode?: string | null;
 }>;
 
+/** Read-time collection freshness; distinct from publication age and PIT evidence. */
+export const GLOBAL_NEWS_EFFECTIVE_HEALTH_SQL = "case when health in ('HEALTHY','EMPTY') and (last_success_at is null or last_success_at < clock_timestamp()-interval '24 hours' or last_success_at > clock_timestamp()) then 'STALE' else health end";
+
 function watermarkKey(batch: NewsBatch): string | null {
   const cursor = batch.checkpoint.cursor;
   if (!cursor) return null;
@@ -298,7 +301,12 @@ export class PostgresNewsStore {
     );
   }
   async readGlobalOperationalState(sourceId: string, collectionScopeKey: string): Promise<Record<string, unknown> | null> {
-    const result = await this.pool.query("select * from news_core.global_operational_state where source_id=$1 and collection_scope_key=$2", [sourceId, collectionScopeKey]);
+    // Persisted health describes the last attempt. Compute effective collection
+    // freshness on read, without mutating state or requiring a background job.
+    const result = await this.pool.query(
+      `select *, ${GLOBAL_NEWS_EFFECTIVE_HEALTH_SQL} as effective_health from news_core.global_operational_state where source_id=$1 and collection_scope_key=$2`,
+      [sourceId, collectionScopeKey],
+    );
     return result.rows[0] ?? null;
   }
   async upsertTarget(target: NewsTarget): Promise<void> {
