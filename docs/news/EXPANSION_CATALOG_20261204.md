@@ -32,3 +32,16 @@ The 36-second collection deadline and three-source concurrency stay unchanged. M
 2026-12-04 GitHub Actions run 47385829380: 13/20 passed live retrieval and parsing, 7 unproven. The following candidate IDs are eligible for the isolated real-sample persistence gate, not production activation: us-edgar-financial-filings,us-edgar-fund-filings,us-eia-energy,us-ftc-competition,us-ftc-consumer,us-ftc-hsr,eu-ecb-blog,us-fed-speeches,us-nvidia-press,ww-bis-statistics,us-amd-ir,us-coca-cola-ir,eu-toyota-newsroom.
 
 The independent candidate-pg17 job installs existing News migrations into disposable CI PostgreSQL and reuses the established integration test for up to 10 genuine publications per source, metadata-only storage, idempotent replay and N5 readback. The gate does not certify continuous collection or full feed coverage.
+
+## Production first activation — rights and verified scope
+
+13 candidate channels delivered real samples through PG17, idempotent replay and N5 on 2026-12-04 (run 47391100758, 125 distinct records). The test was corrected to observe the real 5.25-second production visibility guard without forward-dating the cutoff. Seven channels have initial official-source rights evidence sufficient for restricted metadata use, with publisher attribution, original URLs, no article excerpts and no false endorsement. Proposed explicit production IDs: us-edgar-financial-filings,us-edgar-fund-filings,us-eia-energy,us-ftc-competition,us-ftc-consumer,us-ftc-hsr,us-fed-speeches.
+
+- SEC public filing content free access/reuse and fair access: https://www.sec.gov/about/webmaster-frequently-asked-questions and https://www.sec.gov/about/developer-resources
+- EIA Today in Energy public domain unless marked otherwise, with attribution: https://www.eia.gov/todayinEnergy/about.php
+- FTC government material generally public domain, exceptions apply: https://www.ftc.gov/policy-notices/website-policy
+- Federal Reserve public-domain information unless otherwise indicated: https://www.federalreserve.gov/disclaimer.htm
+
+ECB blog, BIS and private corporate feeds stay disabled pending specific terms and presentation review. No commercial content licence is inferred. Seven other candidates still fail retrieval/parser or return no entries. Existing ten channels are not represented as newly licensed. Full SEC filing intelligence and CIK identity resolution remain separate from headline delivery.
+
+The exact-SHA production acceptance build checks the authenticated Market machine handler against real Twelve Data discovery, equity/ETF/FX closes and a bounded daily history; it checks negative service authentication, fresh collection receipts and per-source N5 Investing readback. This is not a Clerk browser-session test. Ordinary builds do not run collection or spend Market credits. A staged production build must pass before moving the public alias.
