@@ -11,6 +11,8 @@ import {readUsMacroEvidence,BLS_MACRO_POLICY,TREASURY_MACRO_POLICY} from "../../
 import {researchNasdaqIssuerBatch} from "../intelligence/issuerResearch";
 import {describeEuroAreaMacro} from "../intelligence/euroAreaMacroIntelligence";
 import {describeUsMacro} from "../intelligence/usMacroIntelligence";
+import {readSpfLongHorizon,SPF_POLICY} from "../../market-data-core/spfLongHorizon";
+import {describeLongHorizonValuationContext} from "../intelligence/longHorizonValuationContext";
 import {describePublicResearchReadiness} from "../strategy/metaIntelligence";
 import type {UnverifiedImportReadback} from "./readOwnPortfolioImport";
 import type {observationReceipt} from "./observationReceipt";
@@ -47,7 +49,7 @@ export function bindObservationForResearch(snapshot:UnverifiedImportReadback,rec
   nav:null,buyingPower:null,receiptRevisionId:hash([receipt.sourceSha,receipt.cutoff,receipt.coverage])};
 }
 type BoundObservation=NonNullable<ReturnType<typeof bindObservationForResearch>>;
-const RIGHTS=[SEC_ANNUAL_POLICY,OPENFIGI_POLICY,ECB_POLICY,EUROSTAT_POLICY,BLS_MACRO_POLICY,TREASURY_MACRO_POLICY] as const;
+const RIGHTS=[SEC_ANNUAL_POLICY,OPENFIGI_POLICY,ECB_POLICY,EUROSTAT_POLICY,BLS_MACRO_POLICY,TREASURY_MACRO_POLICY,SPF_POLICY] as const;
 /** Single bounded fixed public sample, no arbitrary symbol requests or private
  * input sent to sources, no persistence, no raw provider response redistribution.
  * The rights listed are the existing research-only adapters' policies. This
@@ -61,9 +63,10 @@ export async function readIntegratedPublicResearch(core?:Parameters<typeof readP
   const [sec,directory]=await Promise.all([readSecIssuerCatalog({userAgent,transport}),readNasdaqDirectory({transport})]);
   return researchNasdaqIssuerBatch(sec,directory,{tickers:["AAPL","MSFT"],researchIsinHints:PUBLIC_IDENTITY_TEST_HINTS,asOf:new Date().toISOString(),userAgent,approvedRightsPolicyIds:RIGHTS,transport});
  };
- const [issuers,euro,us]=await Promise.all([
+ const [issuers,euro,us,spf]=await Promise.all([
   issuer().catch(()=>null),readEuroAreaMacro({approvedRightsPolicyIds:RIGHTS,transport}).catch(()=>null),
-  readUsMacroEvidence({approvedRightsPolicyIds:RIGHTS,transport}).catch(()=>null)
+  readUsMacroEvidence({approvedRightsPolicyIds:RIGHTS,transport}).catch(()=>null),
+  readSpfLongHorizon({approvedRightsPolicyIds:RIGHTS,transport})
  ]);
  const sampleQuotes:Record<string,Awaited<ReturnType<typeof readPublicSampleMarketQuote>>>={};
  if(core&&issuers)for(const r of issuers.rows){sampleQuotes[r.ticker]=await readPublicSampleMarketQuote(r.identityCorroboration,r.identityEvidence.secName,core);}
@@ -79,7 +82,7 @@ export async function readIntegratedPublicResearch(core?:Parameters<typeof readP
    netMargin:r.financials?.metrics.netMargin.value??null,freeCashFlow:r.financials?.metrics.freeCashFlow.value??null,
    operatingValuationAnchors:r.financials?.historicalAssumptionAnchors.status==="PARTIAL"?r.financials.historicalAssumptionAnchors.operatingInputs:null,
    currency:r.financials?.reportingCurrency??null,indicativeQuote:sampleQuotes[r.ticker]??null,identityCorroboration:r.identityCorroboration?{status:r.identityCorroboration.status,source:PUBLIC_IDENTITY_TEST_SOURCE,revisionId:r.identityCorroboration.status==="CORROBORATED_RESEARCH"?r.identityCorroboration.revisionId:null}:null}))??null,
-  macro:{euroArea:ea,us:usa},meta:readiness?{status:readiness.status,revisionId:readiness.revisionId,
+  macro:{euroArea:ea,us:usa,longHorizon:describeLongHorizonValuationContext(spf,us?.evidence??[],completedAt,RIGHTS)},meta:readiness?{status:readiness.status,revisionId:readiness.revisionId,
    methods:readiness.portfolioMethods.map(m=>({method:m.method,runtimeEligibility:m.runtimeEligibility})),
    blockers:readiness.blockers}:null,
   sourceStatus:{issuer:issuers?issuers.rows.every(r=>r.financials!==null)?"AVAILABLE":"PARTIAL":"UNAVAILABLE",
