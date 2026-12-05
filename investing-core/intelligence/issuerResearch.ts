@@ -8,6 +8,7 @@ import {reconcileReportedCapital} from "./capitalReconciliation";
 import {deriveHistoricalAssumptionAnchors} from "./historicalAssumptionAnchors";
 import {describeFinancialQuality,compareFinancialQuality,type FinancialQualityInput} from "./financialQuality";
 import {describeIssuerFactors} from "./factorResearch";
+import {summarizeOpportunityDiscovery} from "./opportunityResearch";
 
 const time=z.iso.datetime({precision:3});
 const token=z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/);
@@ -37,7 +38,7 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
  if(explicit&&remaining.length!==explicit.length)throw Error("ISSUER_RESEARCH_CANDIDATE_UNAVAILABLE");
  const batch=remaining.slice(0,limit);
  const shared={...(options.transport?{transport:options.transport}:{}),...(options.clock?{clock:options.clock}:{})};
- if(!batch.length)return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows:[],comparison:null,nextCursor:null,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash};
+ if(!batch.length)return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows:[],comparison:null,nextCursor:null,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash,opportunities:summarizeOpportunityDiscovery([],options.asOf,{secHash:screen.secHash,nasdaqHash:screen.nasdaqHash})};
  const figi=await readOpenFigiEvidence(sec,batch.map(x=>({ticker:x.ticker,mic:x.mic,currency:"USD" as const})),shared);
  const rows=[];
  const profiles:FinancialQualityInput[]=[];
@@ -65,6 +66,7 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
    }
    if(i+1<batch.length)await new Promise(resolve=>setTimeout(resolve,200));
  }
- return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows,comparison:profiles.length===2?compareFinancialQuality(profiles[0],profiles[1],(options.clock??(()=>new Date()))().toISOString()):null,
+ const completedAt=(options.clock??(()=>new Date()))().toISOString();
+ return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows,opportunities:summarizeOpportunityDiscovery(rows,completedAt,{secHash:screen.secHash,nasdaqHash:screen.nasdaqHash}),comparison:profiles.length===2?compareFinancialQuality(profiles[0],profiles[1],completedAt):null,
   nextCursor:!explicit&&remaining.length>batch.length?batch.at(-1)!.ticker:null,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash};
 }
