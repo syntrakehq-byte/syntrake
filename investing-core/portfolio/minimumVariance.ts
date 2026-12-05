@@ -3,11 +3,11 @@ import {z} from "zod";
 import {constructConditionalPortfolio,portfolioResearchPolicySchema} from "./portfolioConstruction";
 import {assessConditionalPortfolioRisk} from "./portfolioRisk";
 import {regularizeResearchCovariance} from "./researchCovariance";
+import {solveClassPreservingQuadratic} from "./quadraticResearchSolver";
 type Input=Omit<Parameters<typeof assessConditionalPortfolioRisk>[0],"candidateWeights">;
 const settingsSchema=z.object({method:z.literal("CLASS_PRESERVING_REGULARIZED_MIN_VARIANCE"),
  diagonalShrinkageBps:z.number().int().min(100).max(10000),maxSweeps:z.number().int().min(1).max(100)}).strict();
 const fail=(reason:string)=>({status:"UNAVAILABLE" as const,reason,authority:"NONE" as const,weights:null,executionEligibility:"UNAVAILABLE" as const});
-const objective=(matrix:number[][],w:number[])=>w.reduce((s,x,i)=>s+x*matrix[i].reduce((v,a,j)=>v+a*w[j],0),0)/1e8;
 const round=(v:number)=>Number(v.toFixed(12));
 /** Conditional integer-bps coordinate descent on a diagonal-shrunk historical
  * covariance. Fixed cash and class weights; retain every security at >=1bp.
@@ -25,41 +25,9 @@ export function optimizeConditionalMinimumVariance(input:Input,settings:unknown)
  const rows=baseline.weights,n=rows.length,cov=original.metrics.annualizedSampleCovariance;
  const matrix=regularizeResearchCovariance(cov,n,s.data.diagonalShrinkageBps);
  if(!matrix)return fail("REGULARIZED_COVARIANCE_INVALID");
- const w=rows.map(r=>r.weightBps),initial=objective(matrix,w);
- const cap=rows.map(r=>Math.min(p.data.maxSingleInstrumentBps,r.kind==="ETF"?p.data.maxSingleFundBps:10000));
- const direct=new Map<string,number>();
- for(let i=0;i<n;i++)if(rows[i].kind==="EQUITY")direct.set(rows[i].issuerId,(direct.get(rows[i].issuerId)??0)+w[i]);
- let converged=false,sweeps=0,moves=0;
- const EPS=1e-14;
- for(;sweeps<s.data.maxSweeps;sweeps++){
-  let changed=false;
-  // Canonical row order is deterministic. Update the gradient after each move.
-  const g=matrix.map(r=>r.reduce((sum,v,k)=>sum+v*w[k],0));
-  for(let i=0;i<n;i++)for(let j=0;j<n;j++){
-   if(i===j||rows[i].assetClass!==rows[j].assetClass)continue;
-   let max=Math.min(w[i]-1,cap[j]-w[j]);
-   const sameDirect=rows[i].kind==="EQUITY"&&rows[j].kind==="EQUITY"&&rows[i].issuerId===rows[j].issuerId;
-   if(rows[j].kind==="EQUITY"&&!sameDirect)max=Math.min(max,p.data.maxDirectIssuerBps-(direct.get(rows[j].issuerId)??0));
-   if(max<1)continue;
-   const curvature=matrix[i][i]+matrix[j][j]-2*matrix[i][j],linear=g[j]-g[i];
-   if(curvature<=0||linear>=0)continue;
-   const ideal=-linear/curvature;
-   const candidates=[Math.max(1,Math.min(max,Math.floor(ideal))),Math.max(1,Math.min(max,Math.ceil(ideal)))];
-   let best=0,bestDelta=0;
-   for(const amount of candidates){const delta=(2*amount*linear+amount*amount*curvature)/1e8;if(delta<bestDelta-EPS){best=amount;bestDelta=delta;}}
-   if(best===0)continue;
-   w[i]-=best;w[j]+=best;
-   if(rows[i].kind==="EQUITY")direct.set(rows[i].issuerId,(direct.get(rows[i].issuerId)??0)-best);
-   if(rows[j].kind==="EQUITY")direct.set(rows[j].issuerId,(direct.get(rows[j].issuerId)??0)+best);
-   for(let k=0;k<n;k++)g[k]+=best*(matrix[k][j]-matrix[k][i]);
-   moves++;changed=true;
-  }
-  if(!changed){converged=true;sweeps++;break;}
- }
- if(!converged)return fail("PAIRWISE_SEARCH_NOT_CONVERGED");
- const weights=rows.map((r,i)=>({instrumentId:r.instrumentId,weightBps:w[i]}));
- const final=objective(matrix,w);
- if(!Number.isFinite(final)||final>initial+EPS)return fail("OBJECTIVE_INVARIANT_BREACH");
+ const solved=solveClassPreservingQuadratic(rows,p.data,matrix,Array<number>(n).fill(0),s.data.maxSweeps);
+ if(!solved)return fail("QUADRATIC_SEARCH_UNAVAILABLE");
+ const {weights,initial,final,sweeps,moves}=solved;
  const candidate=assessConditionalPortfolioRisk({...input,candidateWeights:weights});
  if(candidate.status!=="CONDITIONAL_RESEARCH")return fail("CANDIDATE_RISK_UNAVAILABLE");
  const comparison={baselineVolatility:original.metrics.annualizedHistoricalVolatility,
