@@ -21,6 +21,6 @@ function isAnnual(s:{periodStart:string;periodEnd:string}) {
   return days >= 350 && days <= 380;
 }
 export const annualFactsSchema = annualFields.refine(isAnnual,"annual period required");
-export const statementSchema = annualFields.extend({issuerId:z.uuid()}).refine(isAnnual,"annual period required");
+export const statementSchema = z.object({issuerId:z.uuid(),...annualFields.shape}).strict().refine(isAnnual,"annual period required");
 export type AnnualFacts=z.infer<typeof annualFactsSchema>;
 export type AnnualStatement = z.infer<typeof statementSchema>;

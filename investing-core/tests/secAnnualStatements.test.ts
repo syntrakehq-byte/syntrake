@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {parseSecIssuerCatalog} from "../../market-data-core/secIssuerCatalog";
+import {parseNasdaqDirectory} from "../../market-data-core/nasdaqResearchUniverse";
+import {researchNasdaqIssuerBatch} from "../intelligence/issuerResearch";
 import { normalizeSecAnnualStatements,readSecAnnualStatements,normalizeSecIssuerAnnualResearch,SEC_ANNUAL_POLICY } from "../../market-data-core/secAnnualStatements";
 import { analyzeAnnualFundamentals, calculateAnnualMetrics } from "../intelligence/fundamentalAnalysis";
 const mapping={issuerId:"11111111-1111-4111-8111-111111111111",cik:"0000320193",reportingCurrency:"USD" as const,identityEvidence:"Synthetic test mapping only"};
@@ -80,4 +84,26 @@ test("issuer-level research reuses annual facts and metrics without fabricating 
  const metrics=calculateAnnualMetrics(r.current,r.prior);
  assert.equal(metrics.operatingMargin.value,"0.200000");assert.equal(metrics.revenueGrowth.value,"0.250000");assert.equal(metrics.netDebt.value,null);
  assert.throws(()=>normalizeSecIssuerAnnualResearch(company(),filings,"0000789019",observedAt),/SEC_IDENTITY_MISMATCH/);
+});
+
+test("canonical revision hash remains byte-compatible with the previous schema key order",()=>{
+ const e=normalizeSecAnnualStatements(company(),filings,mapping,observedAt);
+ assert.ok(e.current.value);
+ const previousShape={issuerId:mapping.issuerId,reportingCurrency:"USD",accountingBasis:"US_GAAP",
+  periodStart:"2025-01-01",periodEnd:"2025-12-31",periodKind:"ANNUAL",scope:"CONSOLIDATED",
+  revenue:"1000",operatingIncome:"200",netIncome:"-50",operatingCashFlow:"300",capexOutflow:"100",
+  currentAssets:"400",currentLiabilities:"200",totalDebt:null,cashAndEquivalents:"300"};
+ assert.equal(JSON.stringify(e.current.value),JSON.stringify(previousShape));
+ assert.equal(e.current.revisionId,"sha256:"+createHash("sha256").update(JSON.stringify([mapping.cik,accn,previousShape])).digest("hex"));
+});
+test("research pipeline abstains on missing FIGI and unapproved source rights without fetching financials",async()=>{
+ const sec=parseSecIssuerCatalog(JSON.stringify({fields:["cik","name","ticker","exchange"],data:[[320193,"Apple Inc.","AAPL","Nasdaq"]]}),observedAt);
+ const directory=parseNasdaqDirectory(["Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares","AAPL|Apple Inc. - Common Stock|Q|N|N|40|N|N","File Creation Time: 1204202614:30|||||||"].join("\n"),observedAt);
+ let calls=0;
+ const options={asOf:observedAt,tickers:["AAPL"],approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,"openfigi-public-symbology-v1"],userAgent:"SYNTRAKE Test security@syntrake.com",clock:()=>new Date(observedAt),transport:async(url:RequestInfo|URL)=>{calls++;assert.equal(url,"https://api.openfigi.com/v3/mapping");return Response.json([{warning:"No identifier found."}]);}};
+ await assert.rejects(researchNasdaqIssuerBatch(sec,directory,{...options,approvedRightsPolicyIds:[]}),/ISSUER_RESEARCH_RIGHTS_UNAPPROVED/);
+ assert.equal(calls,0);
+ const r=await researchNasdaqIssuerBatch(sec,directory,options);
+ assert.equal(calls,1);assert.equal(r.rows[0].status,"IDENTITY_REVIEW_REQUIRED");
+ assert.equal(r.rows[0].financials,null);assert.equal(r.rows[0].instrumentEligibility,"UNAVAILABLE");
 });
