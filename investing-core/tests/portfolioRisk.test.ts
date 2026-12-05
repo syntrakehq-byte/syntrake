@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {assessConditionalPortfolioRisk} from "../portfolio/portfolioRisk";
 import {optimizeConditionalMinimumVariance} from "../portfolio/minimumVariance";
+import {optimizeConditionalRiskParity} from "../portfolio/riskParity";
 const uuid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const at="2026-12-05T12:00:00.000Z",accountId=uuid(1),profileRevisionId="profile",mandateRevisionId="mandate";
 const dates=Array.from({length:120},(_,i)=>new Date(Date.UTC(2026,7,7+i)).toISOString().slice(0,10)).filter(d=>![0,6].includes(new Date(d+"T00:00:00Z").getUTCDay()));
@@ -64,4 +65,19 @@ test("conditional regularized minimum variance improves fixture objective within
  assert.deepEqual(optimizeConditionalMinimumVariance({...input,series:[...input.series].reverse()},settings),result);
  assert.equal(optimizeConditionalMinimumVariance({...input,series:[input.series[0]]},settings).status,"UNAVAILABLE");
  assert.equal(optimizeConditionalMinimumVariance(input,{...settings,diagonalShrinkageBps:0}).status,"UNAVAILABLE");
+});
+
+test("risk parity reduces risk-share imbalance, preserves caps and reports unattainable equality",()=>{
+ const settings={method:"CLASS_PRESERVING_RISK_PARITY_RESEARCH",diagonalShrinkageBps:1000,maxSweepsPerStep:100,targetMaxDeviationBps:10};
+ const r=optimizeConditionalRiskParity(input,settings);
+ assert.equal(r.status,"CONDITIONAL_RESEARCH");if(r.status!=="CONDITIONAL_RESEARCH")return;
+ assert.deepEqual(r.weights.map(w=>w.weightBps),[5000,4000]);assert.equal(r.cashWeightBps,1000);
+ assert.ok(r.candidateRegularizedImbalance<r.baselineRegularizedImbalance);
+ assert.equal(r.targetToleranceMet,false);assert.equal(r.globalOptimality,null);assert.equal(r.selectedPortfolio,null);
+ assert.ok(Math.abs(r.riskShares.reduce((s,x)=>s+x.regularizedRiskShare,0)-1)<1e-9);
+ assert.deepEqual(optimizeConditionalRiskParity({...input,series:[...input.series].reverse()},settings),r);
+ assert.equal(optimizeConditionalRiskParity({...input,series:[input.series[0]]},settings).status,"UNAVAILABLE");
+ const loose={...input,construction:{...input.construction,policy:{...policy,maxSingleInstrumentBps:8000,maxDirectIssuerBps:8000}}};
+ const equalized=optimizeConditionalRiskParity(loose,settings);assert.equal(equalized.status,"CONDITIONAL_RESEARCH");
+ if(equalized.status==="CONDITIONAL_RESEARCH")assert.equal(equalized.targetToleranceMet,true);
 });
