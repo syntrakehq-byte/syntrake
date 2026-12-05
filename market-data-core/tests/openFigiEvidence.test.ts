@@ -6,7 +6,7 @@ const t="2026-12-05T05:30:00.000Z";
 const sec=parseSecIssuerCatalog(JSON.stringify({fields:["cik","name","ticker","exchange"],data:[[320193,"Apple Inc.","AAPL","Nasdaq"]]}),t);
 const q=[{ticker:"AAPL",mic:"XNAS" as const,currency:"USD" as const}];
 // Known valid FIGIs used only as fixtures; no registry promotion.
-const row={figi:"BBG000B9XRY4",shareClassFIGI:"BBG001S5N8V8",compositeFIGI:"BBG000B9XRY4",ticker:"AAPL",name:"APPLE INC",exchCode:"US",marketSector:"Equity",securityType2:"Common Stock"};
+const row={figi:"BBG000B9XRY4",shareClassFIGI:"BBG001S5N8V8",compositeFIGI:"BBG000B9XRY4",ticker:"AAPL",name:"APPLE INC",exchCode:"US",marketSector:"Equity" as const,securityType2:"Common Stock" as const};
 const parse=(data:unknown)=>parseOpenFigiEvidence(sec,q,JSON.stringify([data]),t)[0];
 test("exact name/ticker match remains supporting evidence with no authority",()=>{
  const r=parse({data:[row]});
