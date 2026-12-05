@@ -3,9 +3,19 @@ on:
   pull_request:
     paths:
       - "market-data-core/annualStatement.ts"
+      - "market-data-core/spfLongHorizon.ts"
+      - "market-data-core/publishedImpliedErp.ts"
+      - "investing-core/tests/costOfCapitalEvidence.test.ts"
+      - "scripts/implied-erp-research-smoke.ts"
+      - "scripts/long-horizon-valuation-smoke.ts"
+      - "investing-core/tests/longHorizonValuationContext.test.ts"
       - "market-data-core/secAnnualStatements.ts"
       - "investing-core/intelligence/**"
+      - "investing-core/strategy/metaIntelligence.ts"
+      - "investing-core/server/integratedResearchPreview.ts"
+      - "scripts/integrated-research-live-smoke.ts"
       - "investing-core/tests/secAnnualStatements.test.ts"
+      - "investing-core/tests/financialQuality.test.ts"
       - "scripts/issuer-research-smoke.ts"
       - ".github/workflows/issuer-fundamental-research.yml"
   workflow_dispatch:
@@ -23,5 +33,12 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: npx tsx --test investing-core/tests/secAnnualStatements.test.ts investing-core/tests/fundamentalAnalysis.test.ts investing-core/tests/equityValuation.test.ts investing-core/tests/discountedCashFlow.test.ts
+      - run: npx tsx --test investing-core/tests/financialQuality.test.ts investing-core/tests/secAnnualStatements.test.ts investing-core/tests/fundamentalAnalysis.test.ts investing-core/tests/equityValuation.test.ts investing-core/tests/discountedCashFlow.test.ts
       - run: npx tsx scripts/issuer-research-smoke.ts
+      - run: npx tsx scripts/euro-macro-smoke.ts
+      - run: npx tsx scripts/us-macro-smoke.ts
+      - run: npx tsx scripts/integrated-research-live-smoke.ts
+      - run: npx tsx --test investing-core/tests/longHorizonValuationContext.test.ts
+      - run: npx tsx scripts/long-horizon-valuation-smoke.ts
+      - run: npx tsx --test investing-core/tests/costOfCapitalEvidence.test.ts
+      - run: npx tsx scripts/implied-erp-research-smoke.ts

@@ -27,7 +27,7 @@ test("Market Core discovers a generic equity and uses the existing provider vali
     if(u.pathname==="/time_series"){
       historyCalls++;
       assert.equal(u.searchParams.get("start_date"),"2026-11-02");
-      assert.equal(u.searchParams.get("end_date"),"2026-11-09");
+      assert.equal(u.searchParams.get("end_date"),"2026-11-10");
       assert.equal(u.searchParams.get("interval"),"1day");
       assert.equal(u.searchParams.get("outputsize"),"1000");
       return Response.json({status:"ok",meta:{
@@ -76,7 +76,7 @@ test("historical range of >366 calendar days is split into bounded exchange-date
     const end=u.searchParams.get("end_date")!;
     assert.ok(begin<=end);
     const age=Date.parse(end+"T00:00:00Z")-Date.parse(begin+"T00:00:00Z");
-    assert.ok(age<=365*86400000);
+    assert.ok(age<=366*86400000);
     const date=begin;
     return Response.json({status:"ok",meta:{
       symbol:"MSFT",interval:"1day",currency:"USD",
@@ -199,4 +199,15 @@ test("FX daily candles use documented UTC only when timezone metadata is absent"
       assert.equal(h.candles[0].marketDate,"2026-11-06");
     }
   }
+});
+
+test("exclusive provider end date preserves the inclusive final session and rejects leakage past it",async()=>{
+ const {instrumentIdentity}=await import("../identity");
+ const instrument=instrumentIdentity({kind:"EQUITY",symbol:"AAPL",mic:"XNGS",currency:"USD"});
+ let calls=0;
+ const options={env,instrument,checkoutSha:SHA,outputSize:1000,startDate:"2026-12-04",endDate:"2026-12-04",clock:()=>new Date("2026-12-05T15:00:00Z")};
+ const response=(date:string)=>Response.json({status:"ok",meta:{symbol:"AAPL",interval:"1day",currency:"USD",type:"Common Stock",exchange_timezone:"America/New_York",mic_code:"XNGS"},values:[{datetime:date,open:"100",high:"101",low:"99",close:"100",volume:"1"}]});
+ const result=await fetchPersonalReleaseDailySeries({...options,transport:async(url:string)=>{calls++;const u=new URL(url);assert.equal(u.searchParams.get("start_date"),"2026-12-04");assert.equal(u.searchParams.get("end_date"),"2026-12-05");return response("2026-12-04");}});
+ assert.equal(result.candles[0].marketDate,"2026-12-04");assert.equal(calls,1);
+ await assert.rejects(fetchPersonalReleaseDailySeries({...options,transport:async()=>response("2026-12-05")}),/INVALID_PROVIDER_RESPONSE/);
 });

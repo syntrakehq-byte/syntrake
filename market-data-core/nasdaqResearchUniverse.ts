@@ -2,6 +2,7 @@ import {createHash} from "node:crypto";
 import {z} from "zod";
 import type {SecIssuerSnapshot} from "./secIssuerCatalog";
 import {readOpenFigiEvidence} from "./openFigiEvidence";
+import {compareCorroboratedCommonStockNames} from "./corroboratedCommonStockNames";
 export const NASDAQ_DIRECTORY_URL="https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt";
 const timestamp=z.iso.datetime({precision:3});
 const date=z.iso.date();
@@ -87,4 +88,44 @@ export async function enrichNasdaqResearchBatch(sec:SecIssuerSnapshot,directory:
  if(!batch.length)return {status:"RESEARCH_ONLY" as const,evidence:[],nextCursor:null,nasdaqHash:result.nasdaqHash,authority:"NONE" as const};
  const evidence=await readOpenFigiEvidence(sec,batch.map(x=>({ticker:x.ticker,mic:x.mic,currency:"USD" as const})),options);
  return {status:"RESEARCH_ONLY" as const,evidence,nextCursor:remaining.length>batch.length?batch.at(-1)!.ticker:null,nasdaqHash:result.nasdaqHash,authority:"NONE" as const};
+}
+
+/** Bind only a unique, current, screened common-stock association to its
+ * matching FIGI observation. USD and XNGS remain query filters; the Market
+ * provider must separately return the exact venue, currency and security.
+ * This is weaker than ISIN cross-query corroboration and never canonical. */
+const listingResearchBody=z.object({status:z.literal("SUPPORTING_LISTING_RESEARCH"),authority:z.literal("NONE"),
+ ticker:token,issuerCik:z.string().regex(/^[0-9]{10}$/).refine(x=>x!=="0000000000"),
+ issuerName:z.string().min(1).max(256),securityName:z.string().min(1).max(512),
+ requestedMic:z.literal("XNGS"),currency:z.literal("USD"),secHash:hash,nasdaqHash:hash,
+ responseHash:hash,screenedAt:timestamp,observedAt:timestamp,
+ canonicalInstrumentId:z.null(),canonicalListingId:z.null()}).strict();
+const listingResearchSchema=listingResearchBody.extend({revisionId:z.string().regex(/^sha256:[a-f0-9]{64}$/)}).strict();
+const digestListing=(v:unknown)=>"sha256:"+createHash("sha256").update(JSON.stringify(v)).digest("hex");
+export function buildScreenedListingResearch(screen:ReturnType<typeof screenNasdaqResearchUniverse>,candidate:Candidate,
+ identity:Awaited<ReturnType<typeof readOpenFigiEvidence>>[number]){
+ if(screen.candidates.filter(c=>c.ticker===candidate.ticker).length!==1||
+ screen.candidates.filter(c=>c.cik===candidate.cik).length!==1||
+ !screen.candidates.some(c=>c.ticker===candidate.ticker&&c.cik===candidate.cik&&c.securityName===candidate.securityName&&c.issuerName===candidate.issuerName)||
+ identity.status!=="REVIEW_REQUIRED"||identity.reason!=="SUPPORTING_MATCH"||identity.authority!=="NONE"||
+ !identity.figi||identity.requestedIsin!==undefined||identity.ticker!==candidate.ticker||identity.issuerCik!==candidate.cik||
+ identity.secName!==candidate.issuerName||identity.secHash!==screen.secHash||identity.requestedMic!==candidate.mic||
+ identity.currency!=="USD"||identity.figi.ticker!==candidate.ticker||
+ identity.figi.marketSector!=="Equity"||identity.figi.securityType2!=="Common Stock"||
+ identity.observedAt<screen.asOf||Date.parse(identity.observedAt)-Date.parse(screen.asOf)>300000||
+ compareCorroboratedCommonStockNames(candidate.issuerName,candidate.securityName).status!=="SUPPORTING_MATCH")return null;
+ const v=listingResearchBody.safeParse({status:"SUPPORTING_LISTING_RESEARCH",authority:"NONE",
+ ticker:candidate.ticker,issuerCik:candidate.cik,issuerName:candidate.issuerName,securityName:candidate.securityName,
+ requestedMic:candidate.mic,currency:identity.currency,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash,
+ responseHash:identity.responseHash,screenedAt:screen.asOf,observedAt:identity.observedAt,canonicalInstrumentId:null,canonicalListingId:null});
+ return v.success?{...v.data,revisionId:digestListing(v.data)}:null;
+}
+export function validateScreenedListingResearch(raw:unknown,at:string){
+ const p=listingResearchSchema.safeParse(raw);
+ if(!p.success||!timestamp.safeParse(at).success)return null;
+ const {revisionId,...v}=p.data;
+ if(revisionId!==digestListing(v)||v.screenedAt>v.observedAt||v.observedAt>at||
+ Date.parse(at)-Date.parse(v.screenedAt)>300000||
+ compareCorroboratedCommonStockNames(v.issuerName,v.securityName).status!=="SUPPORTING_MATCH")return null;
+ return p.data;
 }

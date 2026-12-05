@@ -1,6 +1,7 @@
 import { currencyMinorDigits, type CurrencyCode } from "../domain/money";
 import type { DynamicMarketQuote } from "../../market-data-core/dynamicMarketGateway";
 import { validMarketDate } from "../../market-data-core/identity";
+import { convertDirectedFxMinor } from "../../market-data-core/exactDirectedFx";
 
 type Balance = Readonly<{ currency: CurrencyCode; minor: bigint }>;
 const DAY = 86_400_000;
@@ -23,11 +24,10 @@ export function observeDeclaredCash(balance: Balance, base: CurrencyCode, cutoff
   if (Date.parse(cutoff.slice(0,10)) - Date.parse(quote.marketDate) > 4 * DAY) {
     return { status: "STALE", estimatedMinor: null } as const;
   }
-  const [whole, fraction = ""] = quote.price.split(".");
-  const rate = BigInt(whole + fraction);
-  if (rate === 0n) return { status: "UNAVAILABLE", estimatedMinor: null } as const;
-  const numerator = balance.minor * rate * 10n ** BigInt(currencyMinorDigits[base]);
-  const denominator = 10n ** BigInt(currencyMinorDigits[balance.currency] + fraction.length);
-  return { status: "INDICATIVE", estimatedMinor: ((2n*numerator + denominator)/(2n*denominator)).toString(),
+  if (!/[1-9]/.test(quote.price)) return { status: "UNAVAILABLE", estimatedMinor: null } as const;
+  let estimated:bigint;
+  try { estimated=convertDirectedFxMinor(balance.minor,currencyMinorDigits[balance.currency],currencyMinorDigits[base],quote.price); }
+  catch { return { status:"UNAVAILABLE",estimatedMinor:null } as const; }
+  return { status: "INDICATIVE", estimatedMinor: estimated.toString(),
     provider: quote.provider, observedAt: quote.observedAt, marketDate: quote.marketDate } as const;
 }

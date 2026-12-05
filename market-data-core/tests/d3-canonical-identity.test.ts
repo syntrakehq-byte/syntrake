@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { resolveCanonicalIdentity, type CanonicalIdentity } from "../canonicalIdentityResolver";
 import { type CatalogCandidate, type CatalogSource } from "../instrumentDiscovery";
 import { resolveSecIssuerForListing } from "../secIssuerIdentity";
+import {readCanonicalValuationQuote} from "../../investing-core/intelligence/canonicalValuationQuote";
 
 const source: CatalogSource = { providerKey: "TWELVE_DATA", snapshotId: "snap-1", snapshotVersion: "1", observedAt: "2026-11-01T00:00:00Z", licensePolicyId: "catalog-cache", storageAllowed: true, sharingAllowed: false };
 const listing = { listingRef: "listing-xnas", ticker: "AAPL", mic: "XNAS", micRole: "OPERATING" as const, tradingCurrency: "USD", validity: { validFrom: "1980-12-12", validTo: null } };
@@ -77,4 +78,25 @@ test("SEC mapping requires reviewed complete registry, exact CIK and approved ri
  assert.equal(resolveSecIssuerForListing({...input,approvedRightsPolicyIds:[]}).status,"UNAVAILABLE");
  assert.equal(resolveSecIssuerForListing({...input,registry:[{...mapped,identifiers:mapped.identifiers.slice(0,1)}]}).status,"UNAVAILABLE");
  assert.equal(resolveSecIssuerForListing({...input,registry:[{...mapped,identifiers:[...mapped.identifiers,{...mapped.identifiers[0],evidenceId:"conflicting-cik",value:"0000789019"}]}]}).status,"UNAVAILABLE");
+});
+
+test("valuation quote uses the existing consumer only after verified identity and rights",async()=>{
+ const issuerId="11111111-1111-4111-8111-111111111111",now="2026-11-02T12:00:00.000Z";
+ const mapped={...identity,issuerRef:issuerId,instrumentIssuerRef:issuerId,identifiers:identity.identifiers.map(e=>e.scope==="ISSUER"?{...e,issuerRef:issuerId}:e)};
+ const quote={status:"AVAILABLE" as const,kind:"EQUITY" as const,symbol:"AAPL",name:"Apple",mic:"XNAS",currency:"USD",price:"100",
+ marketDate:"2026-10-30",observedAt:now,provider:"TWELVE_DATA" as const,interval:"1day" as const,priceType:"DAILY_CLOSE" as const,exchangeTimezone:"America/New_York",source:"PROVIDER" as const,providerCalls:1 as const};
+ let calls=0;
+ const input={candidate:d2Candidate(),registry:[mapped],approvedRightsPolicyIds:["rights-1","catalog-cache","quote-test"],
+  quoteRights:{policyId:"quote-test",display:true,retentionUntil:"2026-11-02T12:05:00.000Z"},clock:()=>new Date(now),
+  core:{readInstrument:async()=>{calls++;return quote;}}};
+ assert.equal((await readCanonicalValuationQuote({...input,registry:[]})).status,"UNAVAILABLE");
+ assert.equal((await readCanonicalValuationQuote({...input,approvedRightsPolicyIds:[]})).status,"UNAVAILABLE");
+ assert.equal((await readCanonicalValuationQuote({...input,quoteRights:{...input.quoteRights,retentionUntil:now}})).status,"UNAVAILABLE");
+ assert.equal(calls,0);
+ const result=await readCanonicalValuationQuote(input);
+ assert.equal(calls,1);assert.equal(result.status,"AVAILABLE");
+ if(result.status==="AVAILABLE"){assert.equal(result.evidence.value?.price,"100");assert.equal(result.evidence.value?.issuerId,issuerId);assert.equal(result.evidence.asKnownAt,now);assert.equal(result.authority,"NONE");}
+ for(const changed of [{...quote,price:"0"},{...quote,mic:"XNYS"},{...quote,marketDate:"2026-11-02"},{...quote,observedAt:"2026-11-02T11:00:00.000Z"},{...quote,observedAt:"2026-11-02T12:01:00.000Z"}]){
+  assert.equal((await readCanonicalValuationQuote({...input,core:{readInstrument:async()=>changed}})).status,"UNAVAILABLE");
+ }
 });

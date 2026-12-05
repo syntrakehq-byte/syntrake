@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { annualFactsSchema, statementSchema, type AnnualFacts, type AnnualStatement } from "./annualStatement";
 import { validateEnvelope, type DataEnvelope } from "./contracts";
-import { collectCapitalFacts, type SecCapitalInventory } from "./secCapitalFacts";
+import { collectCapitalFacts, collectIssuerCapitalFacts, type SecCapitalInventory, type SecIssuerCapitalInventory } from "./secCapitalFacts";
+import {collectSecDistributionEvidence} from "./secDistributionEvidence";
+import {collectSecDebtFinancingFacts} from "./secDebtFinancingFacts";
+import {OPERATING_FACT_TAGS,operatingFactsSchema,operatingFactsRevision,type OperatingFacts} from "./secOperatingFacts";
 
 export const SEC_ANNUAL_POLICY = "sec-public-filing-facts-current-read-v1";
 const mappingSchema = z.object({issuerId:z.uuid(),cik:z.string().regex(/^[0-9]{10}$/).refine(x=>x!=="0000000000"),
@@ -76,9 +79,16 @@ function extractAnnualFacts(companyFacts:unknown,submissions:unknown,cik:string,
       totalDebt:null,cashAndEquivalents:v(["CashAndCashEquivalentsAtCarryingValue"],true,true)});
   };
   const start=currentStarts[0];
-  const priorEnd=new Date(Date.parse(start)-86400000).toISOString().slice(0,10);
-  const priorStarts=starts(gaap,f,priorEnd);
-  return {root,filing:f,current:make(start,f.reportDate),prior:priorStarts.length===1?make(priorStarts[0],priorEnd):null};
+  const history=[make(start,f.reportDate)];
+  // Same original accession, current observation, up to three consecutive years.
+  // Stop at the first missing or ambiguous period; never splice in a different filing.
+  while(history.length<3){
+    const end=new Date(Date.parse(history[history.length-1].periodStart)-86400000).toISOString().slice(0,10);
+    const candidates=starts(gaap,f,end);
+    if(candidates.length!==1)break;
+    history.push(make(candidates[0],end));
+  }
+  return {root,filing:f,current:history[0],prior:history[1]??null,history};
 }
 /** Caller must supply a server-reviewed issuer/CIK mapping, never a ticker guess or client-supplied identity. */
 export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:unknown,mapping:Mapping,observedAt:string):Evidence{
@@ -116,11 +126,39 @@ async function readJson(url:string,ua:string,transport:Transport):Promise<unknow
 export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submissions:unknown,cik:string,observedAt:string){
   const e=extractAnnualFacts(companyFacts,submissions,cik,observedAt);
   const revision=(facts:AnnualFacts)=>"sha256:"+createHash("sha256").update(JSON.stringify([cik,e.filing.accn,facts])).digest("hex");
-  return {scope:"SEC_ISSUER_RESEARCH" as const,authority:"NONE" as const,cik,observedAt,
+  const submission=obj(submissions),sic=submission.sic,description=submission.sicDescription;
+  // Current SEC-assigned industry classification, never a historical or GICS claim.
+  const industry=typeof sic==="string"&&/^[0-9]{3,4}$/.test(sic)&&Number(sic)>0&&typeof description==="string"&&description.trim().length>0&&description.length<=256
+    ?{system:"SEC_SIC" as const,code:sic.padStart(4,"0"),description:description.trim(),observedAt,sourceUri:"https://data.sec.gov/submissions/CIK"+cik+".json",
+      revisionId:"sha256:"+createHash("sha256").update(JSON.stringify([cik,sic.padStart(4,"0"),description.trim()])).digest("hex")}:null;
+  let capital:SecIssuerCapitalInventory|null=null;
+  try { capital=collectIssuerCapitalFacts(e.root,cik,filing(submissions,cik,observedAt,true),observedAt); } catch { /* No stale fallback or synthetic bridge. */ }
+  return {scope:"SEC_ISSUER_RESEARCH" as const,authority:"NONE" as const,cik,observedAt,industry,capital,
     accession:e.filing.accn,filingAcceptedAt:e.filing.acceptedAt,
     sourceUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(cik))+"/"+e.filing.accn.replaceAll("-","")+"/"+e.filing.accn+"-index.htm",
     rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,
-    revisionIds:e.prior?[revision(e.current),revision(e.prior)]:[revision(e.current)]};
+    revisionIds:e.prior?[revision(e.current),revision(e.prior)]:[revision(e.current)],
+    annualHistory:e.history.map(facts=>({facts,revisionId:revision(facts)})),
+    operatingHistory:e.history.map(annual=>{
+      const gaap=obj(obj(e.root.facts)["us-gaap"]);
+      const exact=(tag:string,nonnegative=false,instant=false):OperatingFacts["pretaxIncome"]=>{
+        const matches=rows(gaap,tag,e.filing).filter(x=>(instant?x.start===undefined:x.start===annual.periodStart)&&x.end===annual.periodEnd);
+        if(!matches.length)return {status:"MISSING",value:null};
+        if(matches.some(x=>typeof x.val!=="number"||!Number.isSafeInteger(x.val)||(nonnegative&&x.val<0)))return {status:"CONFLICT",value:null};
+        const vals=[...new Set(matches.map(x=>String(x.val)))];
+        return vals.length===1?{status:"AVAILABLE",value:vals[0]}:{status:"CONFLICT",value:null};
+      };
+      // Exact standard tags only; do not sum overlapping depreciation/amortization
+      // components or substitute an issuer-specific subtotal.
+      const facts=operatingFactsSchema.parse({periodStart:annual.periodStart,periodEnd:annual.periodEnd,
+        annualRevisionId:revision(annual),pretaxIncome:exact(OPERATING_FACT_TAGS.pretaxIncome),
+        incomeTaxExpense:exact(OPERATING_FACT_TAGS.incomeTaxExpense),
+        depreciationDepletionAmortization:exact(OPERATING_FACT_TAGS.depreciationDepletionAmortization,true),
+        workingCapital:{accountsReceivable:exact(OPERATING_FACT_TAGS.accountsReceivable,true,true),inventory:exact(OPERATING_FACT_TAGS.inventory,true,true),accountsPayable:exact(OPERATING_FACT_TAGS.accountsPayable,true,true)}});
+      return {facts,revisionId:operatingFactsRevision(cik,e.filing.accn,facts)};
+    }),
+    debtFinancing:collectSecDebtFinancingFacts(e.root,cik,e.filing,e.history,observedAt),
+    distributions:collectSecDistributionEvidence(e.root,cik,e.filing,e.history,observedAt)};
 }
 type ReadOptions={userAgent:string;transport?:Transport;clock?:()=>Date};
 async function readIssuerFacts(cik:string,options:ReadOptions){

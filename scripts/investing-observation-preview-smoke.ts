@@ -6,6 +6,7 @@ import { isPersonalMarketReady } from "../market-data-core/personalMarketGate";
 import { readMarketDataForCoreConsumer } from "../market-data-core/consumerMarketService";
 import { MarketDataError } from "../market-data-core/identity";
 import { observeDeclaredCash } from "../investing-core/portfolio/declaredCashObservation";
+import {readIntegratedPublicResearch} from "../investing-core/server/integratedResearchPreview";
 
 import { readInvestingNewsV1, readEngineNewsEvidenceV1 } from "../news-core/engineNewsReader";
 
@@ -136,6 +137,24 @@ async function main() {
   console.log("IC1_PREVIEW_NEWS_EVIDENCE_PASS", { sha: env.VERCEL_GIT_COMMIT_SHA, asOf,
     publications: page.publications.news.data.length, facts: page.events.news.data.length,
     evidenceRows: evidence.data.length, paginationComplete: page.paginationComplete });
+
+  // Same public research path as the authenticated Preview. Do not log prices,
+  // vendor payloads, identifiers for private holdings, or credentials. A missing
+  // exact venue/quote remains an explicit partial result, not a build success claim.
+  stage="public-quote-evidence";
+  const researchCore=createDynamicMarketGateway({env});
+  const research=await readIntegratedPublicResearch(researchCore,researchCore);
+  const rows=research.issuers?.map(r=>({ticker:r.ticker,identity:r.identityCorroboration?.status??"UNAVAILABLE",quote:r.indicativeQuote?.status??"UNAVAILABLE",reason:r.indicativeQuote?.reason??null,marketDate:r.indicativeQuote?.quote?.marketDate??null}))??[];
+  console.log("IC13_PREVIEW_PUBLIC_QUOTE_EVIDENCE",JSON.stringify({rows,available:rows.filter(r=>r.quote==="INDICATIVE_RESEARCH_QUOTE").length,authority:"NONE"}));
+  console.log("IC15_PREVIEW_HISTORY_COVERAGE",JSON.stringify(research.issuers?.map(r=>({ticker:r.ticker,diagnostic:r.historyDiagnostics}))??[]));
+  // One bounded general-discovery batch on the next approved Preview only.
+  // No repeated background crawl, no raw prices logged or persisted.
+  stage="generic-discovery-quote";
+  const discovery=await readIntegratedPublicResearch(researchCore,undefined,{mode:"DISCOVERY"});
+  const general=discovery.issuers?.map(r=>({ticker:r.ticker,financials:r.status,thesis:r.thesis?.status??null,
+   quote:r.indicativeQuote?.status??"UNAVAILABLE",reason:r.indicativeQuote?.reason??null,
+   identityBasis:r.indicativeQuote?.status==="INDICATIVE_RESEARCH_QUOTE"?r.indicativeQuote.identityBasis:null,marketDate:r.indicativeQuote?.quote?.marketDate??null}))??[];
+  console.log("GENERIC_DISCOVERY_MARKET_RECEIPT",JSON.stringify({universe:discovery.discovery.universeCount,rows:general,authority:"NONE"}));
 
 }
 main().catch((error: unknown) => {

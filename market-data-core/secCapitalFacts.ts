@@ -31,10 +31,14 @@ type Fact=Readonly<{taxonomy:string;tag:string;unit:string;kind:string;start:str
 export type SecCapitalInventory=Readonly<{status:"PARTIAL";issuerId:string;cik:string;accession:string;form:string;
  reportDate:string;filingAcceptedAt:string;observedAt:string;revisionId:string;sourceDocumentUri:string;
  facts:readonly Fact[];bridgeAuthority:"NONE";missingReview:readonly string[]}>;
+export type SecIssuerCapitalInventory=Omit<SecCapitalInventory,"issuerId">;
 /** Preserve individual standard facts; never sum potentially overlapping debt,
  * infer preferred claim absence or substitute historical diluted EPS shares for
  * point-in-time fully diluted shares. No complete bridge can be certified here. */
-export function collectCapitalFacts(root:unknown,m:{issuerId:string;cik:string},f:SecFiling,observedAt:string):SecCapitalInventory{
+export function collectIssuerCapitalFacts(root:unknown,cik:string,f:SecFiling,observedAt:string):SecIssuerCapitalInventory{
+  if(!/^[0-9]{10}$/.test(cik)||cik==="0000000000")throw Error("SEC_CIK_INVALID");
+  const rootCik=obj(root).cik;
+  if(!(typeof rootCik==="number"&&Number.isSafeInteger(rootCik)||typeof rootCik==="string"&&/^[0-9]{1,10}$/.test(rootCik))||String(rootCik).padStart(10,"0")!==cik)throw Error("SEC_IDENTITY_MISMATCH");
   const age=(Date.parse(observedAt.slice(0,10))-Date.parse(f.reportDate))/86400000;
   if(age<0||age>120)throw Error("SEC_CAPITAL_STALE");
   const source=obj(obj(root).facts);
@@ -55,8 +59,14 @@ export function collectCapitalFacts(root:unknown,m:{issuerId:string;cik:string},
        (unit==="shares"&&row.val===0))return {...base,start:null,end:null,value:null,status:"CONFLICT"};
     return {...base,start:typeof row.start==="string"?row.start:null,end:String(row.end),value:String(row.val),status:"AVAILABLE"};
   });
-  return {status:"PARTIAL",issuerId:m.issuerId,cik:m.cik,accession:f.accn,form:f.form,reportDate:f.reportDate,
-    filingAcceptedAt:f.acceptedAt,observedAt,revisionId:"sha256:"+createHash("sha256").update(JSON.stringify([m.cik,f.accn,facts])).digest("hex"),
-    sourceDocumentUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(m.cik))+"/"+f.accn.replaceAll("-","")+"/"+f.accn+"-index.htm",
+  return {status:"PARTIAL",cik,accession:f.accn,form:f.form,reportDate:f.reportDate,
+    filingAcceptedAt:f.acceptedAt,observedAt,revisionId:"sha256:"+createHash("sha256").update(JSON.stringify([cik,f.accn,facts])).digest("hex"),
+    sourceDocumentUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(cik))+"/"+f.accn.replaceAll("-","")+"/"+f.accn+"-index.htm",
     facts,bridgeAuthority:"NONE",missingReview:["DEBT_COMPONENT_OVERLAP","NONOPERATING_ASSET_CLASSIFICATION","SENIOR_CLAIMS_COMPLETENESS","FULLY_DILUTED_POINT_IN_TIME_SHARES","CORPORATE_ACTION_AND_CLASS_IDENTITY"]};
+}
+
+/** Canonical path retains the reviewed mapping and its original output shape. */
+export function collectCapitalFacts(root:unknown,m:{issuerId:string;cik:string},f:SecFiling,observedAt:string):SecCapitalInventory{
+  const {status,...e}=collectIssuerCapitalFacts(root,m.cik,f,observedAt);
+  return {status,issuerId:m.issuerId,...e};
 }
