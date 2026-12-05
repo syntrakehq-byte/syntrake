@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {createInvestorIntelligenceService} from "../investor/investorIntelligence";
+import {createGoalPlanningService,projectDeclaredGoal} from "../investor/goalPlanning";
 import { assertRevisionTransition, createOnboardingService, type LifecycleTransition, type OnboardingRevision, type PortfolioRecord, type PortfolioRepository, type RevisionLifecycle, type Transaction } from "../r2/onboardingPortfolio";
 
 const A = "11111111-1111-4111-8111-111111111111";
@@ -205,4 +206,40 @@ test("investor profile reuses owner-scoped applied onboarding, not a financial m
  const updated=await service.readCurrentProfile(A);
  assert.equal(updated.status,"USER_DECLARED_PROFILE");if(updated.status!=="USER_DECLARED_PROFILE")return;
  assert.equal((await service.assessMandateDraft(A,{...candidate,profileRevisionId:updated.profileRevisionId})).status,"UNAVAILABLE");
+});
+
+test("conditional goal projection reuses applied profile, explicit dated cash flows and exact minor units",async()=>{
+ const r=repo(),s=createOnboardingService(r,async()=>actor);
+ const now=new Date(),start=now.toISOString().slice(0,10);
+ const target=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+12,Math.min(now.getUTCDate(),28))).toISOString().slice(0,10);
+ const goalId="objective-00000001",cid="contribution-000001";
+ const first=await s.upsertRevision(A,{...input,declaredCapital:{currency:"EUR",amountMinor:"100000"},
+ objectives:[{id:goalId,name:"Fixture",targetMinor:"200000",currency:"EUR",targetDate:target}],
+ liquidity:{currency:"EUR",minimumMinor:"20000",needsWithinDays:30},
+ plannedContributions:[{id:cid,currency:"EUR",amountMinor:"50000",dueDate:target}]},request("1"));
+ r.seedStructural();await s.createOrRecoverPortfolio(A,first.revisionId);
+ const investor=createInvestorIntelligenceService(r,async()=>actor);
+ const svc=createGoalPlanningService(investor);
+ const q={profileRevisionId:first.revisionId,goalId,currency:"EUR",initialAllocatedMinor:"80000",contributionIds:[cid],
+ targetBasis:"NOMINAL_AT_TARGET",assumptions:{method:"EXPLICIT_HYPOTHETICAL_CONSTANT_RATES",inflationBps:200,
+ scenarios:["CONSERVATIVE","CENTRAL","OPTIMISTIC"].map(name=>({name,annualNetNominalReturnBps:0}))}};
+ const result=await svc.project(A,q);
+ assert.equal(result.status,"CONDITIONAL_GOAL_PROJECTION");if(result.status!=="CONDITIONAL_GOAL_PROJECTION")return;
+ assert.equal(result.scenarios[1].projectedNominalMinor,"130000");
+ assert.equal(result.scenarios[1].nominalShortfallMinor,"70000");
+ assert.equal(result.scenarios[1].additionalMonthlyMinor,String(Math.ceil(70000/result.additionalMonthlyPaymentDates.length)));
+ assert.equal(result.probabilityOfSuccess,null);assert.equal(result.executionAuthorization,null);
+ assert.ok(result.additionalMonthlyPaymentDates.every(d=>d>start&&d<=target));
+ const real=await svc.project(A,{...q,targetBasis:"TODAYS_PURCHASING_POWER"});
+ assert.equal(real.status,"CONDITIONAL_GOAL_PROJECTION");if(real.status==="CONDITIONAL_GOAL_PROJECTION")assert.ok(BigInt(real.nominalTargetMinor)>200000n);
+ for(const bad of [{...q,initialAllocatedMinor:"80001"},{...q,contributionIds:[cid,cid]},
+ {...q,currency:"USD"},{...q,profileRevisionId:"stale-revision-0001"},{...q,probability:0.9}]){
+ assert.equal((await svc.project(A,bad)).status,"UNAVAILABLE");
+ }
+ await assert.rejects(svc.project(B,q),/ACCOUNT_NOT_OWNED/);
+ const profile=await investor.readCurrentProfile(A);
+ if(profile.status==="USER_DECLARED_PROFILE"){
+ const negative=projectDeclaredGoal(profile,{...q,assumptions:{...q.assumptions,scenarios:[{name:"CONSERVATIVE",annualNetNominalReturnBps:-1000},{name:"CENTRAL",annualNetNominalReturnBps:0},{name:"OPTIMISTIC",annualNetNominalReturnBps:1000}]}});
+ assert.equal(negative.status,"CONDITIONAL_GOAL_PROJECTION");if(negative.status==="CONDITIONAL_GOAL_PROJECTION")assert.ok(BigInt(negative.scenarios[0].projectedNominalMinor)<130000n);
+ }
 });
