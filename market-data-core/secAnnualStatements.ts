@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { annualFactsSchema, statementSchema, type AnnualFacts, type AnnualStatement } from "./annualStatement";
 import { validateEnvelope, type DataEnvelope } from "./contracts";
-import { collectCapitalFacts, type SecCapitalInventory } from "./secCapitalFacts";
+import { collectCapitalFacts, collectIssuerCapitalFacts, type SecCapitalInventory, type SecIssuerCapitalInventory } from "./secCapitalFacts";
 
 export const SEC_ANNUAL_POLICY = "sec-public-filing-facts-current-read-v1";
 const mappingSchema = z.object({issuerId:z.uuid(),cik:z.string().regex(/^[0-9]{10}$/).refine(x=>x!=="0000000000"),
@@ -121,7 +121,9 @@ export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submission
   const industry=typeof sic==="string"&&/^[0-9]{3,4}$/.test(sic)&&Number(sic)>0&&typeof description==="string"&&description.trim().length>0&&description.length<=256
     ?{system:"SEC_SIC" as const,code:sic.padStart(4,"0"),description:description.trim(),observedAt,sourceUri:"https://data.sec.gov/submissions/CIK"+cik+".json",
       revisionId:"sha256:"+createHash("sha256").update(JSON.stringify([cik,sic.padStart(4,"0"),description.trim()])).digest("hex")}:null;
-  return {scope:"SEC_ISSUER_RESEARCH" as const,authority:"NONE" as const,cik,observedAt,industry,
+  let capital:SecIssuerCapitalInventory|null=null;
+  try { capital=collectIssuerCapitalFacts(e.root,cik,filing(submissions,cik,observedAt,true),observedAt); } catch { /* No stale fallback or synthetic bridge. */ }
+  return {scope:"SEC_ISSUER_RESEARCH" as const,authority:"NONE" as const,cik,observedAt,industry,capital,
     accession:e.filing.accn,filingAcceptedAt:e.filing.acceptedAt,
     sourceUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(cik))+"/"+e.filing.accn.replaceAll("-","")+"/"+e.filing.accn+"-index.htm",
     rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,
