@@ -48,6 +48,9 @@ export function deriveHistoricalAssumptionAnchors(raw:unknown,asOf:string,approv
  }
  const growth:{value:string;revisionIds:string[]}[]=[],margin:typeof growth=[];
  const tax:typeof growth=[],capex:typeof growth=[],da:typeof growth=[],capexLessDa:typeof growth=[];
+ const tradeBalance:typeof growth=[],tradeChange:typeof growth=[],partialReinvestment:typeof growth=[];
+ const workingCapitalPeriods:{periodEnd:string;annualRevisionId:string;operatingRevisionId:string;reportedTradeComponentsBalance:string|null;accountsReceivable:string|null;inventory:string|null;accountsPayable:string|null;changeFromPrior:string|null;partialReinvestment:string|null}[]=[];
+ const formatAmount=(n:bigint)=>{const a=n<0n?-n:n;return (n<0n?"-":"")+(a/1000000n).toString()+"."+(a%1000000n).toString().padStart(6,"0");};
  const ratio=(n:bigint,d:bigint):string|null=>{
   if(d<=0n)return null;
   const abs=n<0n?-n:n,scaled=(2n*abs*1000000n+d)/(2n*d);
@@ -75,7 +78,24 @@ export function deriveHistoricalAssumptionAnchors(raw:unknown,asOf:string,approv
    add(capex,ppe,revenue,[h.revisionId]);
    add(da,depreciation,revenue,revs);
    add(capexLessDa,ppe===null||depreciation===null?null:ppe-depreciation,revenue,revs);
+   const w=f.workingCapital;
+   if(w&&Object.values(w).some(x=>x.value!==null&&BigInt(x.value)<0n))return unavailable("OPERATING_HISTORY_INCONSISTENT");
+   const balance=(w?.accountsReceivable.value!=null&&w.inventory.value!==null&&w.accountsPayable.value!==null)?atoms(w.accountsReceivable.value)+atoms(w.inventory.value)-atoms(w.accountsPayable.value):null;
+   add(tradeBalance,balance,revenue,revs);
+   workingCapitalPeriods.push({periodEnd:h.facts.periodEnd,annualRevisionId:h.revisionId,operatingRevisionId:o.revisionId,reportedTradeComponentsBalance:balance===null?null:formatAmount(balance),accountsReceivable:w?.accountsReceivable.value??null,inventory:w?.inventory.value??null,accountsPayable:w?.accountsPayable.value??null,changeFromPrior:null,partialReinvestment:null});
   }
+ }
+ // Only adjacent fiscal periods from the same original filing. Negative changes
+ // are valid; no zero imputation, cash/debt/tax adjustments or claim of completeness.
+ for(let i=0;i+1<workingCapitalPeriods.length;i++){
+  const a=workingCapitalPeriods[i],b=workingCapitalPeriods[i+1],h=e.annualHistory[i];
+  if(a.reportedTradeComponentsBalance===null||b.reportedTradeComponentsBalance===null)continue;
+  const delta=atoms(a.reportedTradeComponentsBalance)-atoms(b.reportedTradeComponentsBalance);
+  const revs=[a.annualRevisionId,a.operatingRevisionId,b.annualRevisionId,b.operatingRevisionId];
+  const revenue=h.facts.revenue===null?null:atoms(h.facts.revenue);
+  a.changeFromPrior=formatAmount(delta);add(tradeChange,delta,revenue,revs);
+  const dep=e.operatingHistory?.[i].facts.depreciationDepletionAmortization.value;
+  if(h.facts.capexOutflow!==null&&dep!=null){const partial=atoms(h.facts.capexOutflow)-atoms(dep)+delta;a.partialReinvestment=formatAmount(partial);add(partialReinvestment,partial,revenue,revs);}
  }
  for(let i=0;i<e.annualHistory.length;i++){
    const h=e.annualHistory[i],prior=e.annualHistory[i+1];
@@ -90,6 +110,9 @@ export function deriveHistoricalAssumptionAnchors(raw:unknown,asOf:string,approv
    operatingInputs:{scope:"REPORTED_ACCOUNTING_RATIOS_ONLY" as const,sourceTags:OPERATING_FACT_TAGS,
      reportedIncomeTaxExpenseToPretaxIncome:summarize(tax),reportedPpeCapexToRevenue:summarize(capex),
      reportedDepreciationDepletionAmortizationToRevenue:summarize(da),reportedPpeCapexLessDdaToRevenue:summarize(capexLessDa),
+     reportedTradeComponents:{scope:"AR_PLUS_INVENTORY_MINUS_AP_ONLY" as const,periods:workingCapitalPeriods,
+       balanceToRevenue:summarize(tradeBalance),changeToRevenue:summarize(tradeChange),ppeCapexLessDdaPlusTradeChangeToRevenue:summarize(partialReinvestment),
+       limitations:["NOT_TOTAL_OPERATING_WORKING_CAPITAL","BALANCE_CHANGE_NOT_CASH_FLOW_RECONCILIATION","EXCLUDES_OTHER_ASSETS_LIABILITIES_ACQUISITIONS_FX_AND_NONCASH_EFFECTS","PARTIAL_REINVESTMENT_NOT_FCFF"]},
      operatingWorkingCapitalChange:null,effectiveOperatingTaxBps:null,netReinvestmentBpsOfRevenue:null,
      limitations:["ACCOUNTING_TAX_NOT_OPERATING_TAX","TAX_RATIO_ONLY_FOR_POSITIVE_PRETAX_INCOME","PPE_CAPEX_LESS_REPORTED_DDA_NOT_TOTAL_REINVESTMENT","NO_IMPLICIT_WORKING_CAPITAL_OR_OTHER_INVESTMENT","NO_FORECAST_AUTHORITY"]},
    forecastAssumptions:null,sectorCalibration:null,macroCalibration:null,waccBps:null,effectiveOperatingTaxBps:null,
