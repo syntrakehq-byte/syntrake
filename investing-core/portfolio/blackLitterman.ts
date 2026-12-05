@@ -115,7 +115,7 @@ export function optimizeConditionalBlackLitterman(input:Input,settings:unknown,v
  comparison:{baselineRegularizedUtility:round(-lambda/2*solved.initial),candidateRegularizedUtility:round(-lambda/2*solved.final),
  baselineHistoricalVolatility:original.metrics.annualizedHistoricalVolatility,candidateHistoricalVolatility:candidate.metrics.annualizedHistoricalVolatility},
  candidateHistoricalBreaches:candidate.breaches,sweeps:solved.sweeps,moves:solved.moves,
- globalOptimality:null,validatedExpectedReturn:null,selectedPortfolio:null,orders:null,executionEligibility:"UNAVAILABLE" as const,
+ optimalityDiagnostic:solved.optimalityDiagnostic,globalOptimality:null,validatedExpectedReturn:null,selectedPortfolio:null,orders:null,executionEligibility:"UNAVAILABLE" as const,
  limitations:["REVIEWED_REFERENCE_NOT_GLOBAL_MARKET_PORTFOLIO","DIAGONAL_VIEW_ERROR_COVARIANCE_ASSUMPTION","GROSS_EXCESS_RETURN_NOT_NET_TOTAL_RETURN",
  "REGULARIZED_SAMPLE_COVARIANCE_NOT_POSTERIOR_PREDICTIVE_COVARIANCE","FIXED_CLASS_AND_CASH_WEIGHTS","UNVALIDATED_VIEW_AND_RISK_PARAMETERS",
  "INTEGER_BPS_LOCAL_SEARCH","NO_FORWARD_RISK_CERTIFICATION","NO_EXECUTION_AUTHORITY"]};

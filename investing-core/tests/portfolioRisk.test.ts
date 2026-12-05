@@ -217,3 +217,49 @@ test("buy-and-hold path exposes drift and drawdown hidden by daily rebalancing",
  assert.ok(!comparison.historicalRiskParetoMethods.includes("EQUAL_WEIGHT_WITH_CASH_RESERVE"));
  assert.equal(comparison.selectedMethod,null);
 });
+
+import {solveClassPreservingQuadratic} from "../portfolio/quadraticResearchSolver";
+import {constructConditionalPortfolio,portfolioResearchPolicySchema} from "../portfolio/portfolioConstruction";
+import {regularizeResearchCovariance} from "../portfolio/researchCovariance";
+test("quadratic allocation reports an independently checkable bound against exhaustive two-asset feasible weights",()=>{
+ const portfolio=constructConditionalPortfolio(input.construction);
+ assert.equal(portfolio.status,"CONDITIONAL_RESEARCH");if(portfolio.status!=="CONDITIONAL_RESEARCH")return;
+ const p=portfolioResearchPolicySchema.parse(policy),rows=portfolio.weights;
+ const matrix=[[.04,.01],[.01,.09]],linear=[.03,.04];
+ const r=solveClassPreservingQuadratic(rows,p,matrix,linear,100);assert.ok(r);
+ let best=Infinity;
+ for(let a=4000;a<=5000;a++){
+  const x=a/10000,y=(9000-a)/10000;
+  best=Math.min(best,.04*x*x+.02*x*y+.09*y*y-.03*x-.04*y);
+ }
+ assert.ok(r.final>=best-1e-12);assert.ok(r.final<=best+1e-12);
+ const d=r.optimalityDiagnostic;
+ assert.ok(d.continuousRelaxationLowerBound<=best+1e-12);
+ assert.ok(r.final-best<=d.numericalGapUpperEstimate+1e-12);
+ assert.ok(d.numericalGapUpperEstimate<.00001);
+ assert.equal(d.exactGlobalOptimality,null);
+ assert.equal(d.linearMinimizer.reduce((s,w)=>s+w.weightBps,0),9000);
+ for(const invalid of [[[1,2],[2,1]],[[1,0],[.1,1]],[[1,NaN],[NaN,1]],[[1]]]){
+  assert.equal(solveClassPreservingQuadratic(rows,p,invalid,linear,100),null);
+ }
+ assert.equal(solveClassPreservingQuadratic(rows,p,matrix,linear,0),null);
+ assert.equal(solveClassPreservingQuadratic(rows,p,matrix,[Infinity,0],100),null);
+ assert.equal(solveClassPreservingQuadratic(rows.map((r,i)=>({...r,weightBps:i===0?5500:3500})),p,matrix,linear,100),null);
+ assert.equal(regularizeResearchCovariance(matrix,2,10001),null);
+});
+test("linear lower-bound allocation preserves issuer concentration and strategic class budgets",()=>{
+ const p=portfolioResearchPolicySchema.parse({...policy,cashTargetBps:1000,method:"STRATEGIC_EQUAL_WITHIN_CLASS",
+  strategicTargets:[{assetClass:"EQUITY",weightBps:6000},{assetClass:"FIXED_INCOME",weightBps:3000}],
+  maxSingleInstrumentBps:4000,maxDirectIssuerBps:4000,maxSingleFundBps:2500});
+ const inst=[...instruments.map((r,i)=>({...r,issuerId:uuid(30)})),
+  {...instruments[0],instrumentId:uuid(12),listingId:uuid(22),issuerId:uuid(32)},
+  {...instruments[0],instrumentId:uuid(13),listingId:uuid(23),issuerId:uuid(33),kind:"ETF",assetClass:"FIXED_INCOME"},
+  {...instruments[0],instrumentId:uuid(14),listingId:uuid(24),issuerId:uuid(34),kind:"ETF",assetClass:"FIXED_INCOME"}];
+ const construction={...input.construction,policy:p,universe:{...universe,instruments:inst}};
+ const b=constructConditionalPortfolio(construction);assert.equal(b.status,"CONDITIONAL_RESEARCH");if(b.status!=="CONDITIONAL_RESEARCH")return;
+ const matrix=Array.from({length:5},(_,i)=>Array.from({length:5},(_,j)=>i===j?.04:0));
+ const r=solveClassPreservingQuadratic(b.weights,p,matrix,[.1,.09,0,.1,0],100);assert.ok(r);
+ assert.equal(constructConditionalPortfolio(construction,r.weights).status,"CONDITIONAL_RESEARCH");
+ assert.equal(constructConditionalPortfolio(construction,r.optimalityDiagnostic.linearMinimizer).status,"CONDITIONAL_RESEARCH");
+ assert.ok(r.optimalityDiagnostic.numericalGapUpperEstimate>=0);
+});

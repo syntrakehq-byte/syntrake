@@ -66,7 +66,7 @@ export function optimizeConditionalMeanVariance(input:Input,settings:unknown,for
  baselineHistoricalVolatility:original.metrics.annualizedHistoricalVolatility,candidateHistoricalVolatility:candidate.metrics.annualizedHistoricalVolatility,
  baselineHistoricalDrawdown:original.metrics.maximumHistoricalDrawdown,candidateHistoricalDrawdown:candidate.metrics.maximumHistoricalDrawdown},
  candidateHistoricalBreaches:candidate.breaches,
- globalOptimality:null,validatedExpectedReturn:null,selectedPortfolio:null,orders:null,executionEligibility:"UNAVAILABLE" as const,
+ optimalityDiagnostic:solved.optimalityDiagnostic,globalOptimality:null,validatedExpectedReturn:null,selectedPortfolio:null,orders:null,executionEligibility:"UNAVAILABLE" as const,
  limitations:["FIXED_CLASS_AND_CASH_WEIGHTS","ZERO_RETURN_CASH_ASSUMPTION","INTEGER_BPS_LOCAL_SEARCH","REVIEWED_FORECASTS_NOT_EMPIRICALLY_VALIDATED",
  "SHRINKAGE_NOT_EMPIRICALLY_CALIBRATED","RISK_AVERSION_NOT_VERIFIED_SUITABILITY","HISTORICAL_GROSS_RISK_PROXY",
  "NO_TRANSACTION_COST_OR_TAX_OPTIMIZATION","NO_FORWARD_RISK_CERTIFICATION","NO_EXECUTION_AUTHORITY"]};

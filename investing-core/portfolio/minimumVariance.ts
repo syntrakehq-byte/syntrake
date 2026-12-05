@@ -39,7 +39,7 @@ export function optimizeConditionalMinimumVariance(input:Input,settings:unknown)
  baselinePortfolioRevisionId:baseline.revisionId,baselineRiskRevisionId:original.revisionId,candidateRiskRevisionId:candidate.revisionId,
  weights,cashWeightBps:baseline.cashWeightBps,settings:s.data,sweeps,moves,comparison,
  candidateHistoricalBreaches:candidate.breaches,rawSampleRiskImproved:comparison.candidateVolatility<comparison.baselineVolatility,
- convergence:"NO_IMPROVING_FEASIBLE_PAIRWISE_MOVE_AT_TOLERANCE" as const,globalOptimality:null,
+ convergence:"NO_IMPROVING_FEASIBLE_PAIRWISE_MOVE_AT_TOLERANCE" as const,optimalityDiagnostic:solved.optimalityDiagnostic,globalOptimality:null,
  selectedPortfolio:null,orders:null,executionEligibility:"UNAVAILABLE" as const,
  limitations:["FIXED_CLASS_AND_CASH_WEIGHTS","INTEGER_BPS_LOCAL_SEARCH","SHRINKAGE_NOT_EMPIRICALLY_CALIBRATED",
  "SAME_SAMPLE_IN_SAMPLE_COMPARISON","NO_FORWARD_RISK_CERTIFICATION","NO_ETF_LOOKTHROUGH","NO_OPTIMIZATION_OR_EXECUTION_AUTHORITY"]};
