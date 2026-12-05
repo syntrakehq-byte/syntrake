@@ -3,13 +3,14 @@ import {readSecIssuerCatalog} from "../market-data-core/secIssuerCatalog";
 import {readNasdaqDirectory} from "../market-data-core/nasdaqResearchUniverse";
 import {SEC_ANNUAL_POLICY} from "../market-data-core/secAnnualStatements";
 import {OPENFIGI_POLICY} from "../market-data-core/openFigiEvidence";
+import {PUBLIC_IDENTITY_TEST_HINTS,PUBLIC_IDENTITY_TEST_SOURCE} from "../market-data-core/publicIdentityTestHints";
 import {researchNasdaqIssuerBatch} from "../investing-core/intelligence/issuerResearch";
 import {describePublicResearchReadiness} from "../investing-core/strategy/metaIntelligence";
 async function main(){
  const userAgent="SYNTRAKE Registry Research security@syntrake.com";
  const sec=await readSecIssuerCatalog({userAgent});
  const directory=await readNasdaqDirectory();
- const r=await researchNasdaqIssuerBatch(sec,directory,{asOf:new Date().toISOString(),tickers:["AAPL","MSFT"],approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],userAgent});
+ const r=await researchNasdaqIssuerBatch(sec,directory,{asOf:new Date().toISOString(),tickers:["AAPL","MSFT"],researchIsinHints:PUBLIC_IDENTITY_TEST_HINTS,approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],userAgent});
  assert.equal(r.rows.length,2);
  assert.equal(r.opportunities.candidates.length,2);assert.equal(r.opportunities.eligibleCount,0);
  assert.ok(r.opportunities.candidates.every(c=>c.status==="RESEARCH_CANDIDATE"&&c.blockers.includes("COMPLETE_EQUITY_BRIDGE_UNAVAILABLE")));
@@ -20,6 +21,9 @@ async function main(){
  console.log("META_INTELLIGENCE_PUBLIC_LIVE",JSON.stringify(meta));
  for(const row of r.rows){
   console.log("ISSUER_RESEARCH_LIVE",JSON.stringify(row));
+  assert.equal(row.identityCorroboration?.status,"CORROBORATED_RESEARCH");
+  assert.equal(row.identityCorroboration?.canonicalInstrumentId,null);
+  console.log("ISIN_TICKER_CORROBORATION_LIVE",JSON.stringify({ticker:row.ticker,source:PUBLIC_IDENTITY_TEST_SOURCE,evidence:row.identityCorroboration}));
   assert.ok(row.financials);assert.ok(row.financials.metrics.operatingMargin.value!==null);
   assert.ok(row.financials.metrics.freeCashFlow.value!==null);
   assert.ok(row.financials.industry);assert.equal(row.financials.quality.authority,"NONE");
