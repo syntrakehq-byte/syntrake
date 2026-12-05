@@ -35,3 +35,35 @@ test("factor and buy-and-hold strategies explicitly suspended, no default select
  }
  assert.ok(registry.every(s=>s.authority==="NONE"&&s.selection===null));
 });
+
+import {selectStrategyForConfirmation,confirmStrategySelection} from "../strategy/strategySelectionResearch";
+test("select using one completed validation window, then confirm only the frozen winner and baseline",()=>{
+ const policy={scope:"RESEARCH_STRATEGY_SELECTION_V1",policyRevisionId:"strategy-policy",reviewEvidenceId:"fixture-review",
+  currency:"EUR",benchmarkId:"benchmark",universeRevisionId:"universe",cashFlowPolicyId:"cashflows",costModelRevisionId:"costs",
+  baselineStrategy:"PASSIVE_INDEX",selectionStart:"2023-01",selectionEnd:"2023-12",confirmationStart:"2024-02",confirmationEnd:"2025-01",
+  minimumRelativeExcessBps:100,maximumDrawdownBps:1500,maximumMonthlyTurnoverBps:5000};
+ const selectionAt="2024-01-15T00:00:00.000Z",confirmationAt="2025-02-02T00:00:00.000Z";
+ const run=(strategy:string,phase:"validation"|"confirmation",netReturnPpm:number)=>{
+  const dates=Array.from({length:12},(_,i)=>new Date(Date.UTC(phase==="validation"?2023:2024,phase==="validation"?i:i+1,1)).toISOString().slice(0,7));
+  return {scope:"REVIEWED_MONTHLY_NET_RETURN_RESEARCH",strategy,modelRevisionId:strategy+"-frozen",runRevisionId:strategy+"-"+phase,
+   independentCoverageReviewId:"fixture-coverage",pointInTimeInputReviewId:"fixture-pit",trainedThrough:"2022-10",frozenAt:"2022-12-01T00:00:00.000Z",
+   observedAt:phase==="validation"?selectionAt:confirmationAt,currency:policy.currency,benchmarkId:policy.benchmarkId,universeRevisionId:policy.universeRevisionId,
+   cashFlowPolicyId:policy.cashFlowPolicyId,costModelRevisionId:policy.costModelRevisionId,
+   periods:dates.map(month=>({month,netReturnPpm,turnoverBps:100,evidenceRevisionId:strategy+"-"+month}))};
+ };
+ const baseline=run("PASSIVE_INDEX","validation",5000),value=run("VALUE","validation",10000),quality=run("QUALITY","validation",8000);
+ const input={policy,validationRuns:[baseline,value,quality],asOf:selectionAt};
+ const selected=selectStrategyForConfirmation(input);
+ assert.equal(selected.status,"AWAITING_CONFIRMATION");assert.equal(selected.researchCandidate.strategy,"VALUE");assert.equal(selected.selectedStrategy,null);
+ const confirm=(returns:number)=>confirmStrategySelection({selection:input,proposedSelection:selected,confirmationRuns:[run("PASSIVE_INDEX","confirmation",5000),run("VALUE","confirmation",returns)],asOf:confirmationAt});
+ const success=confirm(9000);assert.equal(success.status,"CONFIRMED_RESEARCH_CANDIDATE");assert.equal(success.researchCandidate.strategy,"VALUE");assert.equal(success.orders,null);assert.equal(success.selectedStrategy,null);
+ const failed=confirm(2000);assert.equal(failed.status,"ABSTAIN");assert.equal(failed.researchCandidate,null);assert.equal(failed.reason,"CONFIRMATION_DID_NOT_MEET_POLICY");
+ assert.equal(confirmStrategySelection({selection:input,proposedSelection:selected,confirmationRuns:[run("PASSIVE_INDEX","confirmation",5000),run("QUALITY","confirmation",20000)],asOf:confirmationAt}).status,"ABSTAIN");
+ assert.equal(confirmStrategySelection({selection:input,proposedSelection:{...selected,researchCandidate:selected.baseline},confirmationRuns:[run("PASSIVE_INDEX","confirmation",5000)],asOf:confirmationAt}).status,"ABSTAIN");
+ assert.equal(selectStrategyForConfirmation({...input,asOf:confirmationAt}).status,"ABSTAIN");
+ assert.equal(selectStrategyForConfirmation({...input,validationRuns:[baseline,{...value,trainedThrough:"2023-01"}]}).status,"ABSTAIN");
+ assert.equal(selectStrategyForConfirmation({...input,validationRuns:[baseline,{...value,costModelRevisionId:"other"}]}).status,"ABSTAIN");
+ assert.equal(selectStrategyForConfirmation({...input,validationRuns:[baseline,{...value,periods:value.periods.slice(1)}]}).status,"ABSTAIN");
+ const fallback=selectStrategyForConfirmation({...input,validationRuns:[baseline,run("VALUE","validation",1000)]});
+ assert.equal(fallback.status,"AWAITING_CONFIRMATION");assert.equal(fallback.researchCandidate.strategy,"PASSIVE_INDEX");
+});

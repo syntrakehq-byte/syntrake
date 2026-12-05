@@ -128,3 +128,42 @@ test("decision rules distinguish conditional buy, hold and sell while all real a
  const missing=evaluateConditionalDecision({opportunity:{...opportunity,priorAnnualEvidence:null},policy});
  assert.equal(missing.conditionalAction,"ABSTAIN");assert.equal(missing.reason,"FUNDAMENTAL_EVIDENCE_INCOMPLETE");
 });
+
+import {reviewConditionalDecision} from "../intelligence/conditionalDecisionReview";
+import {compareConditionalOpportunities} from "../intelligence/compareConditionalOpportunities";
+test("alternate DCF arithmetic and decision table detect tampering; cohort Pareto is conditional only",()=>{
+ const make=(issuer:string,instrument:string,listing:string,price:string)=>{
+  const facts={...annual,value:{...annual.value,issuerId:issuer}};
+  const assumptions=envelope({issuerId:issuer,currency:"USD",baseRevisionId:"annual",modelScope:"NONFINANCIAL_OPERATING_ENTERPRISE",
+   modelSuitabilityEvidenceId:"fixture-model",method:"REVENUE_EBIT_TAX_NET_REINVESTMENT_V1",
+   scenarios:["CONSERVATIVE","CENTRAL","OPTIMISTIC"].map((name,i)=>({name,assumptionId:"fixture-"+name,rationale:"Synthetic only",
+    waccBps:1000,terminalGrowthBps:0,years:Array.from({length:3},()=>({revenueGrowthBps:0,operatingMarginBps:1500+i*500,effectiveOperatingTaxBps:2000,netReinvestmentBpsOfRevenue:200}))}))},"assumption-fixture","assumptions");
+  const prior=envelope({...facts.value,periodStart:"2024-01-01",periodEnd:"2024-12-31",revenue:"900"},"prior","annual-policy");
+  return {annualEvidence:facts,priorAnnualEvidence:prior,assumptionEvidence:assumptions,
+   capitalEvidence:{...capital,value:{...capital.value,issuerId:issuer,instrumentId:instrument}},
+   quoteEvidence:{...quote,value:{...quote.value,issuerId:issuer,instrumentId:instrument,listingId:listing,price}},
+   registry:{instrument:{...registry.instrument,issuerId:issuer,instrumentId:instrument},listing:{...registry.listing,instrumentId:instrument,listingId:listing}},
+   context:{...context,annualPolicyId:"annual-policy",assumptionPolicyId:"assumptions",approvedRightsPolicyIds:["annual-policy","assumptions","capital-policy","quote-policy"]},sensitivityGrid:{waccOffsetsBps:[-100,0,100],terminalGrowthOffsetsBps:[-100,0,100]}};
+ };
+ const policy={scope:"CONDITIONAL_DECISION_RESEARCH_ONLY",policyRevisionId:"fixture-policy",reviewEvidenceId:"fixture-review",validFrom:"2026-12-01T00:00:00.000Z",validUntil:"2026-12-31T00:00:00.000Z",
+  holdingScenario:"NOT_HELD",minimumConservativeMarginBps:1000,minimumOptimisticOvervaluationBps:1000,maximumTerminalValueFractionBps:9000,maximumScenarioSpreadBps:10000};
+ const a=make(issuerId,instrumentId,listingId,"40");
+ const second="22222222-2222-4222-8222-222222222222",b=make(second,"second-common","second-listing","50");
+ const input={opportunity:a,policy},d=evaluateConditionalDecision(input);
+ assert.equal(d.status,"CONDITIONAL_RULE_EVALUATION");
+ assert.equal(d.conditionalAction,"BUY_RESEARCH");
+ const r=reviewConditionalDecision(input,d);
+ assert.equal(r.status,"NUMERICAL_CROSSCHECK_PASS");assert.equal(r.decision,"ABSTAIN");assert.equal(r.modelValidation,null);
+ assert.equal(reviewConditionalDecision(input,{...d,conditionalAction:"SELL_RESEARCH"}).status,"REVIEW_BLOCKED");
+ assert.equal(reviewConditionalDecision({...input,opportunity:b},d).status,"REVIEW_BLOCKED");
+ const boundary={opportunity:make(issuerId,instrumentId,listingId,"81"),policy};
+ assert.equal(reviewConditionalDecision(boundary,evaluateConditionalDecision(boundary)).status,"REVIEW_BLOCKED");
+ const cohort={scope:"REVIEWED_CONDITIONAL_VALUATION_COHORT",cohortRevisionId:"cohort",comparabilityReviewId:"fixture-comparability",asOf,currency:"USD",forecastYears:3,
+  members:[{issuerId,instrumentId,listingId},{issuerId:second,instrumentId:"second-common",listingId:"second-listing"}]};
+ const cmp=compareConditionalOpportunities({opportunities:[b,a],cohort,policy});
+ assert.equal(cmp.status,"CONDITIONAL_COMPARISON");
+ assert.deepEqual(cmp.researchParetoInstrumentIds,[instrumentId]);assert.equal(cmp.investmentRanking,null);assert.equal(cmp.selectedInstrument,null);
+ assert.equal(compareConditionalOpportunities({opportunities:[a,b],cohort:{...cohort,currency:"EUR"},policy}).status,"UNAVAILABLE");
+ assert.equal(compareConditionalOpportunities({opportunities:[a,{...b,capitalEvidence:null}],cohort,policy}).status,"UNAVAILABLE");
+ assert.equal(compareConditionalOpportunities({opportunities:[a,b],cohort,policy:{...policy,holdingScenario:"HELD"}}).status,"UNAVAILABLE");
+});
