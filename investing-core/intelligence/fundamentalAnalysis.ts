@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { validateEnvelope, type DataEnvelope } from "../../market-data-core/contracts";
-import { statementSchema, type AnnualStatement } from "../../market-data-core/annualStatement";
+import { statementSchema, type AnnualStatement, type AnnualFacts } from "../../market-data-core/annualStatement";
 export type { AnnualStatement } from "../../market-data-core/annualStatement";
 
 const timestamp = z.iso.datetime({precision:3});
@@ -62,6 +62,16 @@ export function analyzeAnnualFundamentals(currentRaw:unknown,priorRaw:unknown,co
     metrics:Object.fromEntries(names.map(name=>[name,missing("EVIDENCE_UNAVAILABLE")])) as Record<MetricName,Metric>};
   const s=current.value, prior=accept(priorRaw,context);
   const p=prior&&comparable(s,prior.value)?prior:null;
+  const metrics=calculateAnnualMetrics(s,p?.value??null);
+  const n=Object.values(metrics).filter(x=>x.value!==null).length;
+  return {status:n===0?"UNAVAILABLE" as const:n===names.length?"AVAILABLE" as const:"PARTIAL" as const,
+    issuerId:context.issuerId,asOf:context.asOf,reportingCurrency:s.reportingCurrency,
+    periodEnd:s.periodEnd,revisionIds:p?[current.revisionId,p.revisionId]:[current.revisionId],metrics};
+}
+
+/** Shared arithmetic. Caller is responsible for validated identity and evidence. */
+export function calculateAnnualMetrics(s:AnnualFacts,prior:AnnualFacts|null){
+  const p=prior&&s.reportingCurrency===prior.reportingCurrency&&s.accountingBasis===prior.accountingBasis&&Date.parse(s.periodStart)-Date.parse(prior.periodEnd)===86400000?prior:null;
   const revenue=amount(s.revenue),fcf=subtract(amount(s.operatingCashFlow),amount(s.capexOutflow));
   const metrics:Record<MetricName,Metric>={
     operatingMargin:ratio(amount(s.operatingIncome),revenue),
@@ -70,10 +80,7 @@ export function analyzeAnnualFundamentals(currentRaw:unknown,priorRaw:unknown,co
     freeCashFlowMargin:ratio(fcf,revenue),
     currentRatio:ratio(amount(s.currentAssets),amount(s.currentLiabilities)),
     netDebt:numeric(subtract(amount(s.totalDebt),amount(s.cashAndEquivalents))),
-    revenueGrowth:p?ratio(subtract(revenue,amount(p.value.revenue)),amount(p.value.revenue)):missing("NO_COMPARABLE_PERIOD"),
+    revenueGrowth:p?ratio(subtract(revenue,amount(p.revenue)),amount(p.revenue)):missing("NO_COMPARABLE_PERIOD"),
   };
-  const n=Object.values(metrics).filter(x=>x.value!==null).length;
-  return {status:n===0?"UNAVAILABLE" as const:n===names.length?"AVAILABLE" as const:"PARTIAL" as const,
-    issuerId:context.issuerId,asOf:context.asOf,reportingCurrency:s.reportingCurrency,
-    periodEnd:s.periodEnd,revisionIds:p?[current.revisionId,p.revisionId]:[current.revisionId],metrics};
+  return metrics;
 }
