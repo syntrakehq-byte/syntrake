@@ -1,6 +1,6 @@
 import {z} from "zod";
 import {screenNasdaqResearchUniverse,type NasdaqDirectory} from "../../market-data-core/nasdaqResearchUniverse";
-import {readOpenFigiEvidence} from "../../market-data-core/openFigiEvidence";
+import {readOpenFigiEvidence,compareIsinTickerEvidence,validIsin} from "../../market-data-core/openFigiEvidence";
 import type {SecIssuerSnapshot} from "../../market-data-core/secIssuerCatalog";
 import {readSecIssuerAnnualResearch,SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
 import {calculateAnnualMetrics} from "./fundamentalAnalysis";
@@ -24,7 +24,7 @@ function classify(metrics:Metrics){
  * batch of at most two issuers, one FIGI request and at most four SEC requests.
  * Deliberately separate current issuer research from canonical instrument eligibility. */
 export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:NasdaqDirectory,options:{
- asOf:string;afterTicker?:string;limit?:number;tickers?:readonly string[];
+ asOf:string;afterTicker?:string;limit?:number;tickers?:readonly string[];researchIsinHints?:Readonly<Record<string,string>>;
  approvedRightsPolicyIds:readonly string[];userAgent:string;transport?:typeof fetch;clock?:()=>Date;
 }){
  const screen=screenNasdaqResearchUniverse(sec,directory,options.asOf);
@@ -39,13 +39,18 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
  const batch=remaining.slice(0,limit);
  const shared={...(options.transport?{transport:options.transport}:{}),...(options.clock?{clock:options.clock}:{})};
  if(!batch.length)return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows:[],comparison:null,nextCursor:null,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash,opportunities:summarizeOpportunityDiscovery([],options.asOf,{secHash:screen.secHash,nasdaqHash:screen.nasdaqHash})};
- const figi=await readOpenFigiEvidence(sec,batch.map(x=>({ticker:x.ticker,mic:x.mic,currency:"USD" as const})),shared);
+ const hints=options.researchIsinHints??{};
+ if(Object.keys(hints).some(k=>!batch.some(x=>x.ticker===k)||!validIsin(hints[k])))throw Error("ISSUER_ISIN_HINT_INVALID");
+ const primary=batch.map(x=>({ticker:x.ticker,mic:x.mic,currency:"USD" as const}));
+ const secondary=primary.flatMap(q=>hints[q.ticker]?[{...q,isin:hints[q.ticker]}]:[]);
+ const figi=await readOpenFigiEvidence(sec,[...primary,...secondary],shared);
  const rows=[];
  const profiles:FinancialQualityInput[]=[];
  for(let i=0;i<batch.length;i++){
    const candidate=batch[i],identity=figi[i];
    const base={ticker:candidate.ticker,cik:candidate.cik,mic:candidate.mic,authority:"NONE" as const,
-    instrumentEligibility:"UNAVAILABLE" as const,quote:null,valuation:null,identityEvidence:identity};
+    instrumentEligibility:"UNAVAILABLE" as const,quote:null,valuation:null,identityEvidence:identity,
+    identityCorroboration:hints[candidate.ticker]?compareIsinTickerEvidence(identity,figi.find(f=>f.ticker===candidate.ticker&&f.requestedIsin===hints[candidate.ticker]),hints[candidate.ticker]):null};
    if(identity.reason!=="SUPPORTING_MATCH"||identity.issuerCik!==candidate.cik||!identity.figi){
      rows.push({...base,status:"IDENTITY_REVIEW_REQUIRED" as const,financials:null});continue;
    }
