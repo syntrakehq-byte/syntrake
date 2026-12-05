@@ -31,7 +31,7 @@ export async function probePublicHistoryCoverage(raw:unknown,issuerName:string,c
  const end=clock().toISOString(),parsed=history.safeParse(h);
  if(!parsed.success)return fail("HISTORICAL_PRICES_UNAVAILABLE_OR_INVALID");
  const v=parsed.data;
- if(v.symbol!==e.ticker||v.startDate!==startDate||v.endDate!==endDate||v.observedAt>end||days(end,start)>300000/86400000||
+ if(v.symbol!==e.ticker||v.startDate!==startDate||v.endDate!==endDate||v.observedAt>end||end<start||days(end,start)>300000/86400000||
  Date.parse(end)-Date.parse(v.observedAt)>300000||v.candles.some((b,i)=>b.marketDate<startDate||b.marketDate>endDate||
  (i>0&&b.marketDate<=v.candles[i-1].marketDate)||atoms(b.low)>atoms(b.high)||atoms(b.open)<atoms(b.low)||atoms(b.open)>atoms(b.high)||atoms(b.close)<atoms(b.low)||atoms(b.close)>atoms(b.high)))return fail("HISTORICAL_PRICES_INVALID");
  const dates=v.candles.map(b=>b.marketDate),set=new Set(dates);

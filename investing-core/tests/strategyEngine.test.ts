@@ -56,7 +56,7 @@ test("select using one completed validation window, then confirm only the frozen
  const selected=selectStrategyForConfirmation(input);
  assert.equal(selected.status,"AWAITING_CONFIRMATION");assert.equal(selected.researchCandidate.strategy,"VALUE");assert.equal(selected.selectedStrategy,null);
  const confirm=(returns:number)=>confirmStrategySelection({selection:input,proposedSelection:selected,confirmationRuns:[run("PASSIVE_INDEX","confirmation",5000),run("VALUE","confirmation",returns)],asOf:confirmationAt});
- const success=confirm(9000);assert.equal(success.status,"CONFIRMED_RESEARCH_CANDIDATE");assert.equal(success.researchCandidate.strategy,"VALUE");assert.equal(success.orders,null);assert.equal(success.selectedStrategy,null);
+ const success=confirm(9000);assert.equal(success.status,"CONFIRMED_RESEARCH_CANDIDATE");assert.ok(success.researchCandidate);assert.equal(success.researchCandidate.strategy,"VALUE");assert.equal(success.orders,null);assert.equal(success.selectedStrategy,null);
  const failed=confirm(2000);assert.equal(failed.status,"ABSTAIN");assert.equal(failed.researchCandidate,null);assert.equal(failed.reason,"CONFIRMATION_DID_NOT_MEET_POLICY");
  assert.equal(confirmStrategySelection({selection:input,proposedSelection:selected,confirmationRuns:[run("PASSIVE_INDEX","confirmation",5000),run("QUALITY","confirmation",20000)],asOf:confirmationAt}).status,"ABSTAIN");
  assert.equal(confirmStrategySelection({selection:input,proposedSelection:{...selected,researchCandidate:selected.baseline},confirmationRuns:[run("PASSIVE_INDEX","confirmation",5000)],asOf:confirmationAt}).status,"ABSTAIN");

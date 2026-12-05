@@ -19,10 +19,10 @@ export function compareConditionalOpportunities(input:{opportunities:readonly Op
  const c=p.data;
  if(input.opportunities.length!==c.members.length||new Set(c.members.map(m=>m.issuerId)).size!==c.members.length||
  new Set(c.members.map(m=>m.instrumentId)).size!==c.members.length||new Set(c.members.map(m=>m.listingId)).size!==c.members.length)return fail("COHORT_IDENTITY_INVALID");
- const rows=[];
+ const rows:{issuerId:string;instrumentId:string;listingId:string;opportunityRevisionId:string;decisionRevisionId:string;reviewRevisionId:string;conditionalAction:"BUY_RESEARCH"|"HOLD_RESEARCH"|"SELL_RESEARCH"|"ABSTAIN";conservativeMargin:string;centralMargin:string;scenarioSpread:string;terminalFraction:string}[]=[];
  let grid:string|null=null,quoteDate:string|null=null,policyRevisionId:string|null=null;
  for(const member of [...c.members].sort((a,b)=>a.issuerId.localeCompare(b.issuerId))){
-  const matches=input.opportunities.filter(o=>o.registry.instrument.issuerId===member.issuerId&&o.registry.instrument.instrumentId===member.instrumentId&&o.registry.listing.listingId===member.listingId);
+  const matches=input.opportunities.filter(o=>o?.registry?.instrument?.issuerId===member.issuerId&&o.registry.instrument.instrumentId===member.instrumentId&&o.registry.listing?.listingId===member.listingId);
   if(matches.length!==1)return fail("COHORT_MEMBER_UNRESOLVED");
   const op=matches[0],args={opportunity:op,policy:input.policy};
   let r:ReturnType<typeof evaluateOpportunityResearch>,d:ReturnType<typeof evaluateConditionalDecision>;
