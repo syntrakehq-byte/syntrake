@@ -4,6 +4,9 @@ on:
     paths:
       - "market-data-core/annualStatement.ts"
       - "market-data-core/spfLongHorizon.ts"
+      - "market-data-core/publishedImpliedErp.ts"
+      - "investing-core/tests/costOfCapitalEvidence.test.ts"
+      - "scripts/implied-erp-research-smoke.ts"
       - "scripts/long-horizon-valuation-smoke.ts"
       - "investing-core/tests/longHorizonValuationContext.test.ts"
       - "market-data-core/secAnnualStatements.ts"
@@ -37,3 +40,5 @@ jobs:
       - run: npx tsx scripts/integrated-research-live-smoke.ts
       - run: npx tsx --test investing-core/tests/longHorizonValuationContext.test.ts
       - run: npx tsx scripts/long-horizon-valuation-smoke.ts
+      - run: npx tsx --test investing-core/tests/costOfCapitalEvidence.test.ts
+      - run: npx tsx scripts/implied-erp-research-smoke.ts
