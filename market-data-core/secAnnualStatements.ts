@@ -4,6 +4,7 @@ import { annualFactsSchema, statementSchema, type AnnualFacts, type AnnualStatem
 import { validateEnvelope, type DataEnvelope } from "./contracts";
 import { collectCapitalFacts, collectIssuerCapitalFacts, type SecCapitalInventory, type SecIssuerCapitalInventory } from "./secCapitalFacts";
 import {collectSecDistributionEvidence} from "./secDistributionEvidence";
+import {OPERATING_FACT_TAGS,operatingFactsSchema,operatingFactsRevision,type OperatingFacts} from "./secOperatingFacts";
 
 export const SEC_ANNUAL_POLICY = "sec-public-filing-facts-current-read-v1";
 const mappingSchema = z.object({issuerId:z.uuid(),cik:z.string().regex(/^[0-9]{10}$/).refine(x=>x!=="0000000000"),
@@ -137,6 +138,23 @@ export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submission
     rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,
     revisionIds:e.prior?[revision(e.current),revision(e.prior)]:[revision(e.current)],
     annualHistory:e.history.map(facts=>({facts,revisionId:revision(facts)})),
+    operatingHistory:e.history.map(annual=>{
+      const gaap=obj(obj(e.root.facts)["us-gaap"]);
+      const exact=(tag:string,nonnegative=false):OperatingFacts["pretaxIncome"]=>{
+        const matches=rows(gaap,tag,e.filing).filter(x=>x.start===annual.periodStart&&x.end===annual.periodEnd);
+        if(!matches.length)return {status:"MISSING",value:null};
+        if(matches.some(x=>typeof x.val!=="number"||!Number.isSafeInteger(x.val)||(nonnegative&&x.val<0)))return {status:"CONFLICT",value:null};
+        const vals=[...new Set(matches.map(x=>String(x.val)))];
+        return vals.length===1?{status:"AVAILABLE",value:vals[0]}:{status:"CONFLICT",value:null};
+      };
+      // Exact standard tags only; do not sum overlapping depreciation/amortization
+      // components or substitute an issuer-specific subtotal.
+      const facts=operatingFactsSchema.parse({periodStart:annual.periodStart,periodEnd:annual.periodEnd,
+        annualRevisionId:revision(annual),pretaxIncome:exact(OPERATING_FACT_TAGS.pretaxIncome),
+        incomeTaxExpense:exact(OPERATING_FACT_TAGS.incomeTaxExpense),
+        depreciationDepletionAmortization:exact(OPERATING_FACT_TAGS.depreciationDepletionAmortization,true)});
+      return {facts,revisionId:operatingFactsRevision(cik,e.filing.accn,facts)};
+    }),
     distributions:collectSecDistributionEvidence(e.root,cik,e.filing,e.history,observedAt)};
 }
 type ReadOptions={userAgent:string;transport?:Transport;clock?:()=>Date};

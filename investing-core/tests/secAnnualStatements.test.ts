@@ -181,3 +181,28 @@ test("SEC dividend and split disclosures retain accounting periods and do not in
  const absent=normalizeSecIssuerAnnualResearch(company(),filings,mapping.cik,observedAt).distributions;
  assert.equal(absent.status,"UNAVAILABLE");assert.equal(absent.events,null);
 });
+
+test("operating valuation anchors use exact same-filing tax and investment facts with no forecast substitution",()=>{
+ const x=company(),g={...x.facts["us-gaap"],
+ IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest:unit(fact(160,"2025-01-01"),fact(999,"2025-01-01","2025-12-31","0000320193-25-000001")),
+ IncomeTaxExpenseBenefit:unit(fact(32,"2025-01-01")),
+ DepreciationDepletionAndAmortization:unit(fact(60,"2025-01-01"))};
+ const e=normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":g}},filings,mapping.cik,observedAt);
+ const a=deriveHistoricalAssumptionAnchors(e,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(a.status,"PARTIAL");if(a.status!=="PARTIAL")return;
+ assert.equal(a.operatingInputs.reportedIncomeTaxExpenseToPretaxIncome?.meanBps,"2000");
+ assert.equal(a.operatingInputs.reportedPpeCapexToRevenue?.meanBps,"1000");
+ assert.equal(a.operatingInputs.reportedDepreciationDepletionAmortizationToRevenue?.meanBps,"600");
+ assert.equal(a.operatingInputs.reportedPpeCapexLessDdaToRevenue?.meanBps,"400");
+ assert.equal(a.effectiveOperatingTaxBps,null);assert.equal(a.netReinvestmentBpsOfRevenue,null);
+ assert.equal(a.operatingInputs.operatingWorkingCapitalChange,null);
+ const tampered={...e,operatingHistory:e.operatingHistory.map((h,i)=>i===0?{...h,facts:{...h.facts,incomeTaxExpense:{status:"AVAILABLE",value:"1"}}}:h)};
+ assert.equal(deriveHistoricalAssumptionAnchors(tampered,observedAt,[SEC_ANNUAL_POLICY]).status,"UNAVAILABLE");
+ const conflict=normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":{...g,IncomeTaxExpenseBenefit:unit(fact(32,"2025-01-01"),fact(33,"2025-01-01")),DepreciationDepletionAndAmortization:unit(fact(-60,"2025-01-01"))}}},filings,mapping.cik,observedAt);
+ assert.equal(conflict.operatingHistory[0].facts.incomeTaxExpense.status,"CONFLICT");
+ const c=deriveHistoricalAssumptionAnchors(conflict,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(c.status,"PARTIAL");if(c.status!=="PARTIAL")return;
+ assert.equal(c.operatingInputs.reportedIncomeTaxExpenseToPretaxIncome,null);assert.equal(c.operatingInputs.reportedPpeCapexLessDdaToRevenue,null);
+ const loss=normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":{...g,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest:unit(fact(-160,"2025-01-01"))}}},filings,mapping.cik,observedAt);
+ const l=deriveHistoricalAssumptionAnchors(loss,observedAt,[SEC_ANNUAL_POLICY]);assert.equal(l.status,"PARTIAL");if(l.status==="PARTIAL")assert.equal(l.operatingInputs.reportedIncomeTaxExpenseToPretaxIncome,null);
+});

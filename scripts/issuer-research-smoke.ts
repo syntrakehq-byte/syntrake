@@ -35,6 +35,9 @@ async function main(){
   assert.equal(anchors.status,"PARTIAL");if(anchors.status!=="PARTIAL")throw Error("HISTORICAL_ANCHORS_UNAVAILABLE");
   assert.ok(anchors.annualPeriods>=2);assert.ok(anchors.revenueGrowth);assert.ok(anchors.operatingMargin);
   assert.equal(anchors.forecastAssumptions,null);assert.equal(anchors.waccBps,null);
+  assert.ok(anchors.operatingInputs.reportedPpeCapexToRevenue);
+  assert.equal(anchors.operatingInputs.netReinvestmentBpsOfRevenue,null);assert.equal(anchors.operatingInputs.effectiveOperatingTaxBps,null);
+  console.log("ISSUER_OPERATING_VALUATION_ANCHORS_LIVE",JSON.stringify({ticker:row.ticker,periods:anchors.annualPeriods,operatingInputs:anchors.operatingInputs}));
   console.log("ISSUER_HISTORICAL_ANCHORS",JSON.stringify({ticker:row.ticker,periods:anchors.annualPeriods,revenueGrowth:anchors.revenueGrowth,operatingMargin:anchors.operatingMargin,forecastAssumptions:anchors.forecastAssumptions}));
   const distributions=row.financials.distributions;
   assert.equal(distributions.status,"PARTIAL","AAPL/MSFT annual dividend disclosures required");
