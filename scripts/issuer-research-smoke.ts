@@ -10,6 +10,9 @@ async function main(){
  const directory=await readNasdaqDirectory();
  const r=await researchNasdaqIssuerBatch(sec,directory,{asOf:new Date().toISOString(),tickers:["AAPL","MSFT"],approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],userAgent});
  assert.equal(r.rows.length,2);
+ assert.equal(r.opportunities.candidates.length,2);assert.equal(r.opportunities.eligibleCount,0);
+ assert.ok(r.opportunities.candidates.every(c=>c.status==="RESEARCH_CANDIDATE"&&c.blockers.includes("COMPLETE_EQUITY_BRIDGE_UNAVAILABLE")));
+ console.log("OPPORTUNITY_DISCOVERY_LIVE",JSON.stringify(r.opportunities));
  for(const row of r.rows){
   console.log("ISSUER_RESEARCH_LIVE",JSON.stringify(row));
   assert.ok(row.financials);assert.ok(row.financials.metrics.operatingMargin.value!==null);
