@@ -7,7 +7,7 @@ export const OPENFIGI_POLICY="openfigi-public-symbology-v1";
 const time=z.iso.datetime({precision:3});
 const token=z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/);
 const hex=z.string().regex(/^[a-f0-9]{64}$/);
-const querySchema=z.object({ticker:token,mic:z.enum(["XNAS","XNYS"]),currency:z.literal("USD")}).strict();
+const querySchema=z.object({ticker:token,mic:z.enum(["XNAS","XNGS","XNYS"]),currency:z.literal("USD")}).strict();
 type Query=z.infer<typeof querySchema>;
 /** ISO 6166-style Luhn check for FIGI's distinct mod-10 alphabet mapping. */
 function validFigi(s:string){
@@ -35,7 +35,7 @@ function validateQueries(sec:SecIssuerSnapshot,queries:readonly Query[]){
  return parsed.map(q=>{
   const rows=sec.rows.filter(r=>r.ticker===q.ticker);
   // SEC venue names are corroboration only, not a general MIC conversion.
-  const expected=q.mic==="XNAS"?"NASDAQ":"NYSE";
+  const expected=q.mic==="XNYS"?"NYSE":"NASDAQ";
   if(rows.length!==1||rows[0].exchange.toUpperCase()!==expected||!/^[0-9]{10}$/.test(rows[0].cik)||rows[0].cik==="0000000000")throw Error("OPENFIGI_SEC_ASSOCIATION_UNRESOLVED");
   return {query:q,sec:rows[0]};
  });

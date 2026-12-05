@@ -37,3 +37,8 @@ test("one fixed-host POST, no redirect, no retries on 429",async()=>{
  assert.equal(r[0].reason,"SUPPORTING_MATCH");assert.equal(calls,1);
  await assert.rejects(readOpenFigiEvidence(sec,q,{transport:async()=>new Response("",{status:429})}),/OPENFIGI_HTTP_429/);
 });
+
+test("operating and segment MICs are distinct lookup filters, never inferred listing proof",()=>{
+ const r=parseOpenFigiEvidence(sec,[{...q[0],mic:"XNGS"}],JSON.stringify([{data:[row]}]),t)[0];
+ assert.equal(r.requestedMic,"XNGS");assert.equal(r.authority,"NONE");
+});
