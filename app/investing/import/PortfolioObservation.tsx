@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import IntegratedResearchReview from "./IntegratedResearchReview";
 import { z } from "zod";
 import type { SiteLang } from "@/lib/i18n/siteLanguage";
 import { currencyCode, currencyMinorDigits } from "@/investing-core/domain/money";
@@ -75,5 +76,7 @@ export default function PortfolioObservation({ lang, portfolioId, snapshotId }: 
     <p>{t.facts} · {news.facts?.length ?? t.missing}
       {news.status !== "UNAVAILABLE" && (news.status === "PARTIAL" || !news.paginationComplete) && " · " + t.partial}</p>
     <p>{t.positions} · {coverage.unresolvedPositions}</p>
+    <IntegratedResearchReview lang={lang} portfolioId={portfolioId} snapshotId={snapshotId} observationId={coverage.observationId}
+      onRefresh={()=>{observationId.current=null;setResult(null);setState("idle");}}/>
   </div>;
 }
