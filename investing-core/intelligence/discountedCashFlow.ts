@@ -70,7 +70,8 @@ export function evaluateEnterpriseDcf(currentAnnualEvidence:unknown,request:unkn
   const base=analyzeAnnualFundamentals(currentAnnualEvidence,null,{
     issuerId:x.issuerId,asOf:x.asOf,observedAt:x.observedAt,approvedRightsPolicyId:x.approvedRightsPolicyId,
   });
-  if(base.status==="UNAVAILABLE"||base.reportingCurrency===null||
+  if(base.status==="UNAVAILABLE"||base.reportingCurrency===null||!base.periodEnd||
+     (Date.parse(x.asOf.slice(0,10))-Date.parse(base.periodEnd))/86400000>450||
      base.revisionIds[0]!==x.baseRevisionId||base.metrics.freeCashFlow.value===null)
     return {status:"UNAVAILABLE",reason:"BASE_EVIDENCE_UNAVAILABLE",authority:"NONE"};
   const byName=new Map(x.scenarios.map(s=>[s.name,calculate(s)]));

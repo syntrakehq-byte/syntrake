@@ -59,8 +59,8 @@ export function evaluateOpportunityResearch(input:{
  const valuationContext={asOf:x.asOf,observedAt:x.observedAt,capitalPolicyId:x.capitalPolicyId,quotePolicyId:x.quotePolicyId};
  const v={annualEvidence:input.annualEvidence,capitalEvidence:input.capitalEvidence,quoteEvidence:input.quoteEvidence,registry:input.registry};
  const relative=evaluateRelativeValuation({...v,context:{...valuationContext,annualPolicyId:x.annualPolicyId}});
- const intrinsic=projection.status==="AVAILABLE"?evaluateCommonEquity({...v,dcfRequest:projection.request,context:valuationContext}):null;
- const sensitivity=projection.status==="AVAILABLE"?analyzeEnterpriseDcfSensitivity(input.annualEvidence,projection.request,input.sensitivityGrid):null;
+ const intrinsic=projection.status==="AVAILABLE"?evaluateCommonEquity({...v,dcfRequest:projection.request,context:valuationContext,sensitivityGrid:input.sensitivityGrid}):null;
+ const sensitivity=intrinsic?.status==="AVAILABLE"&&intrinsic.sensitivity?intrinsic.sensitivity:projection.status==="AVAILABLE"?analyzeEnterpriseDcfSensitivity(input.annualEvidence,projection.request,input.sensitivityGrid):null;
  const reverseDcf=projection.status==="AVAILABLE"&&"estimatedEnterpriseValue" in relative&&relative.status==="PARTIAL"&&relative.estimatedEnterpriseValue!==null&&relative.revisions.annual===projection.annualRevisionId?solveConditionalFcffGrowth(input.annualEvidence,projection.request,relative.estimatedEnterpriseValue):null;
  const blockers=[...operationalBlockers] as string[];
  if(projection.status!=="AVAILABLE")blockers.push("CONDITIONAL_DCF_UNAVAILABLE:"+projection.reason);
@@ -68,6 +68,7 @@ export function evaluateOpportunityResearch(input:{
  else if(intrinsic.status!=="AVAILABLE")blockers.push("INTRINSIC_VALUE_UNAVAILABLE:"+intrinsic.reason);
  if(!("metrics" in relative)||relative.status==="UNAVAILABLE")blockers.push("RELATIVE_VALUATION_UNAVAILABLE");
  if(!sensitivity||sensitivity.status!=="AVAILABLE")blockers.push("COMPLETE_SENSITIVITY_GRID_UNAVAILABLE");
+ if(intrinsic?.status==="AVAILABLE"&&intrinsic.stressMargins?.status!=="AVAILABLE")blockers.push("POSITIVE_STRESS_EQUITY_REQUIRED");
  blockers.push("CERTIFIED_TOTAL_RETURN_RISK_UNAVAILABLE");
  const result={status:"PARTIAL" as const,scope:"CANONICAL_CONDITIONAL_OPPORTUNITY_RESEARCH" as const,authority:"NONE" as const,
   issuerId,asOf:x.asOf,annual,projection,intrinsic,relative,sensitivity,reverseDcf,blockers,investmentEligibility:"UNAVAILABLE" as const,

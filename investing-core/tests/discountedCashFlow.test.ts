@@ -122,3 +122,8 @@ test("reverse DCF finds exact zero growth or brackets market-implied FCFF growth
  for(const target of [null,"0","-1","NaN"])assert.equal(solveConditionalFcffGrowth(evidence,req,target).status,"UNAVAILABLE");
  assert.equal(solveConditionalFcffGrowth(null,req,"1000").status,"UNAVAILABLE");
 });
+
+test("standalone DCF refuses stale annual evidence even when received today",()=>{
+ const old={...evidence,value:{...evidence.value,periodStart:"2023-01-01",periodEnd:"2023-12-31"}};
+ assert.equal(evaluateEnterpriseDcf(old,req).status,"UNAVAILABLE");
+});

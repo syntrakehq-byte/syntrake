@@ -30,6 +30,10 @@ export function evaluateConditionalDecision(input:{opportunity:Parameters<typeof
  const [low,mid,high]=["CONSERVATIVE","CENTRAL","OPTIMISTIC"].map(n=>v.scenarios.find(x=>x.name===n));
  if(!low||!mid||!high)return fail("SCENARIOS_MISSING");
  const lo=amount(low.marginOfSafety),hi=amount(high.marginOfSafety);
+ const stress=v.stressMargins;
+ if(!stress||stress.status!=="AVAILABLE")return fail("POSITIVE_STRESS_EQUITY_REQUIRED");
+ const stressLow=amount(stress.low),stressHigh=amount(stress.high);
+ const robustLow=lo<stressLow?lo:stressLow,robustHigh=hi>stressHigh?hi:stressHigh;
  // Conservative entry must clear all modeled scenarios. Sell review requires
  // even the optimistic scenario to be sufficiently below market price.
  const buyThreshold=BigInt(x.minimumConservativeMarginBps)*100n;
@@ -42,11 +46,13 @@ export function evaluateConditionalDecision(input:{opportunity:Parameters<typeof
  let action:"BUY_RESEARCH"|"HOLD_RESEARCH"|"SELL_RESEARCH"|"ABSTAIN"="ABSTAIN",reason="NO_ENTRY_MARGIN";
  if(fragile)reason="MODEL_FRAGILITY_LIMIT_EXCEEDED";
  else if(!complete)reason="FUNDAMENTAL_EVIDENCE_INCOMPLETE";
- else if(hi<=sellThreshold){
+ else if(robustHigh<=sellThreshold){
   if(x.holdingScenario==="HELD"){action="SELL_RESEARCH";reason="OPTIMISTIC_VALUE_BELOW_PRICE_THRESHOLD";}
   else reason="VALUATION_EXCLUSION_NO_HOLDING";
  }else if(!positive)reason="FUNDAMENTAL_CONCERNS_REQUIRE_REVIEW";
- else if(lo>=buyThreshold){action=x.holdingScenario==="HELD"?"HOLD_RESEARCH":"BUY_RESEARCH";reason="CONSERVATIVE_MARGIN_THRESHOLD_MET";}
+ else if(robustLow>=buyThreshold){action=x.holdingScenario==="HELD"?"HOLD_RESEARCH":"BUY_RESEARCH";reason="CONSERVATIVE_MARGIN_THRESHOLD_MET";}
+ else if(lo>=buyThreshold&&robustLow<buyThreshold)reason="ENTRY_MARGIN_FAILS_STRESS";
+ else if(hi<=sellThreshold&&robustHigh>sellThreshold)reason="EXIT_MARGIN_FAILS_STRESS";
  else if(x.holdingScenario==="HELD"&&lo<=0n&&hi>=0n){action="HOLD_RESEARCH";reason="PRICE_WITHIN_SCENARIO_RANGE";}
  else reason="NO_CLEAR_VALUATION_SIGNAL";
  const result={status:"CONDITIONAL_RULE_EVALUATION" as const,authority:"NONE" as const,asOf:r.asOf,issuerId:r.issuerId,
@@ -54,7 +60,7 @@ export function evaluateConditionalDecision(input:{opportunity:Parameters<typeof
  opportunityRevisionId:r.revisionId,conditionalAction:action,reason,decision:"ABSTAIN" as const,
  thresholds:{minimumConservativeMarginBps:x.minimumConservativeMarginBps,minimumOptimisticOvervaluationBps:x.minimumOptimisticOvervaluationBps,
  maximumTerminalValueFractionBps:x.maximumTerminalValueFractionBps,maximumScenarioSpreadBps:x.maximumScenarioSpreadBps},
- observations:{conservativeMargin:low.marginOfSafety,centralMargin:mid.marginOfSafety,optimisticMargin:high.marginOfSafety,
+ observations:{conservativeMargin:low.marginOfSafety,centralMargin:mid.marginOfSafety,optimisticMargin:high.marginOfSafety,stressLowMargin:stress.low,stressHighMargin:stress.high,robustConservativeMargin:lo<=stressLow?low.marginOfSafety:stress.low,
  centralTerminalValueFraction:s.centralTerminalValueFraction,scenarioSpread:s.scenarioSpread,fundamentalsComplete:complete,fundamentalsPositive:positive},
  blockers:[...r.blockers,"HYPOTHETICAL_HOLDING_NOT_RECONCILED","CONDITIONAL_THRESHOLDS_NOT_VALIDATED","NO_AUTHENTICATED_EXECUTION_MANDATE"],
  orders:null,allocation:null,executionEligibility:"UNAVAILABLE" as const};

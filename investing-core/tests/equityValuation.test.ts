@@ -120,6 +120,13 @@ test("decision rules distinguish conditional buy, hold and sell while all real a
  for(const [price,holding,action] of [["50","NOT_HELD","BUY_RESEARCH"],["120","HELD","HOLD_RESEARCH"],["220","HELD","SELL_RESEARCH"],["220","NOT_HELD","ABSTAIN"]]){
   const r=atPrice(price,holding);assert.equal(r.status,"CONDITIONAL_RULE_EVALUATION");assert.equal(r.conditionalAction,action);assert.equal(r.decision,"ABSTAIN");assert.equal(r.orders,null);assert.equal(r.allocation,null);
  }
+ const stressed={...opportunity,quoteEvidence:{...quote,value:{...quote.value,price:"50"}},sensitivityGrid:{waccOffsetsBps:[-100,0,2000],terminalGrowthOffsetsBps:[-1000,0,100]}};
+ const failedEntry=evaluateConditionalDecision({opportunity:stressed,policy});
+ assert.equal(failedEntry.conditionalAction,"ABSTAIN");assert.equal(failedEntry.reason,"ENTRY_MARGIN_FAILS_STRESS");
+ assert.equal(reviewConditionalDecision({opportunity:stressed,policy},failedEntry).status,"NUMERICAL_CROSSCHECK_PASS");
+ const stressedExit={...opportunity,quoteEvidence:{...quote,value:{...quote.value,price:"220"}},sensitivityGrid:{waccOffsetsBps:[-500,0,100],terminalGrowthOffsetsBps:[-100,0,300]}};
+ const failedExit=evaluateConditionalDecision({opportunity:stressedExit,policy:{...policy,holdingScenario:"HELD"}});
+ assert.equal(failedExit.conditionalAction,"ABSTAIN");assert.equal(failedExit.reason,"EXIT_MARGIN_FAILS_STRESS");
  const fragile=evaluateConditionalDecision({opportunity,policy:{...policy,maximumTerminalValueFractionBps:100}});
  assert.equal(fragile.conditionalAction,"ABSTAIN");assert.equal(fragile.reason,"MODEL_FRAGILITY_LIMIT_EXCEEDED");
  assert.equal(evaluateConditionalDecision({opportunity:{...opportunity,capitalEvidence:null},policy}).status,"UNAVAILABLE");

@@ -48,16 +48,30 @@ export function reviewConditionalDecision(input:Input,proposed:unknown){
  if(!low||!mid||!high||low.enterpriseValue>mid.enterpriseValue||mid.enterpriseValue>high.enterpriseValue||low.margin>high.margin)return fail("SCENARIO_ORDER_CHECK_FAILED");
  const spread=(high.enterpriseValue-low.enterpriseValue)/mid.enterpriseValue;
  if(!ratioClose(spread,Number(s.scenarioSpread)))return fail("SCENARIO_SPREAD_CHECK_FAILED");
+ const central=r.projection.request.scenarios.find(x=>x.name==="CENTRAL")!;
+ const stressValues:number[]=[];
+ for(const cell of s.cells){
+  if(cell.status!=="AVAILABLE")return fail("STRESS_GRID_INCOMPLETE");
+  const w=cell.waccBps/10000,g=cell.terminalGrowthBps/10000,n=central.annualFcff.length,flows=central.annualFcff.map(Number);
+  const terminal=flows[n-1]*(1+g)/(w-g)/Math.pow(1+w,n);
+  const present=flows.reduce((sum,flow,i)=>sum+flow/Math.pow(1+w,i+1),terminal);
+  const equity=present+cash-claims;
+  if(equity<=0||!close(present,Number(cell.enterpriseValue))||!ratioClose(terminal/present,Number(cell.terminalValueFraction)))return fail("INDEPENDENT_STRESS_MISMATCH");
+  stressValues.push(1-price*shares/equity);
+ }
+ const stressLow=Math.min(...stressValues),stressHigh=Math.max(...stressValues);
+ if(!ratioClose(stressLow,Number(expected.observations.stressLowMargin))||!ratioClose(stressHigh,Number(expected.observations.stressHighMargin)))return fail("INDEPENDENT_STRESS_MARGIN_MISMATCH");
+ const robustLow=Math.min(low.margin,stressLow),robustHigh=Math.max(high.margin,stressHigh);
  const p=expected.thresholds,o=expected.observations,held=expected.holdingScenario==="HELD";
  const buy=p.minimumConservativeMarginBps/10000,sell=-p.minimumOptimisticOvervaluationBps/10000;
  const maxTerminal=p.maximumTerminalValueFractionBps/10000,maxSpread=p.maximumScenarioSpreadBps/10000;
- if([[low.margin,buy],[high.margin,sell],[mid.terminalFraction,maxTerminal],[spread,maxSpread],...(held?[[low.margin,0],[high.margin,0]]:[])].some(([a,b])=>Math.abs(a-b)<=0.000002))
+ if([[low.margin,buy],[high.margin,sell],[robustLow,buy],[robustHigh,sell],[mid.terminalFraction,maxTerminal],[spread,maxSpread],...(held?[[low.margin,0],[high.margin,0]]:[])].some(([a,b])=>Math.abs(a-b)<=0.000002))
   return fail("ROUNDING_BOUNDARY_REQUIRES_REVIEW");
  const stable=mid.terminalFraction<=maxTerminal&&spread<=maxSpread;
  const table=[
-  {when:stable&&o.fundamentalsComplete&&held&&high.margin<=sell,action:"SELL_RESEARCH"},
-  {when:stable&&o.fundamentalsPositive&&high.margin>sell&&low.margin>=buy,action:held?"HOLD_RESEARCH":"BUY_RESEARCH"},
-  {when:stable&&o.fundamentalsPositive&&held&&high.margin>sell&&low.margin<=0&&high.margin>=0,action:"HOLD_RESEARCH"}
+  {when:stable&&o.fundamentalsComplete&&held&&robustHigh<=sell,action:"SELL_RESEARCH"},
+  {when:stable&&o.fundamentalsPositive&&robustHigh>sell&&robustLow>=buy,action:held?"HOLD_RESEARCH":"BUY_RESEARCH"},
+  {when:stable&&o.fundamentalsPositive&&held&&robustHigh>sell&&low.margin<=0&&high.margin>=0,action:"HOLD_RESEARCH"}
  ];
  const alternative=table.find(x=>x.when)?.action??"ABSTAIN";
  if(alternative!==expected.conditionalAction)return fail("DECISION_RULE_DISAGREEMENT");
@@ -65,7 +79,7 @@ export function reviewConditionalDecision(input:Input,proposed:unknown){
  scope:"INDEPENDENT_FORMULA_NOT_INDEPENDENT_MODEL_APPROVAL" as const,asOf:expected.asOf,
  decisionRevisionId:expected.revisionId,opportunityRevisionId:r.revisionId,conditionalAction:expected.conditionalAction,
  issuerId:expected.issuerId,instrumentId:expected.instrumentId,listingId:expected.listingId,
- checks:["RECALCULATED_INPUT_LINEAGE","ALTERNATE_DCF_DISCOUNTING","EQUITY_BRIDGE","SCENARIO_MARGINS","TERMINAL_CONCENTRATION","DECISION_TABLE"],
+ checks:["RECALCULATED_INPUT_LINEAGE","ALTERNATE_DCF_DISCOUNTING","EQUITY_BRIDGE","SCENARIO_MARGINS","TERMINAL_CONCENTRATION","STRESS_GRID_AND_EQUITY_MARGINS","DECISION_TABLE"],
  decision:"ABSTAIN" as const,orders:null,allocation:null,modelValidation:null,
  limitations:["SAME_TRUSTED_INPUTS","NO_EMPIRICAL_FORECAST_VALIDATION","NO_INDEPENDENT_PERSON_OR_RISK_APPROVAL"]};
  return {...result,revisionId:hash(result)};

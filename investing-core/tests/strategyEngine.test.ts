@@ -64,6 +64,12 @@ test("select using one completed validation window, then confirm only the frozen
  assert.equal(selectStrategyForConfirmation({...input,validationRuns:[baseline,{...value,trainedThrough:"2023-01"}]}).status,"ABSTAIN");
  assert.equal(selectStrategyForConfirmation({...input,validationRuns:[baseline,{...value,costModelRevisionId:"other"}]}).status,"ABSTAIN");
  assert.equal(selectStrategyForConfirmation({...input,validationRuns:[baseline,{...value,periods:value.periods.slice(1)}]}).status,"ABSTAIN");
+ assert.equal(selectStrategyForConfirmation({...input,validationRuns:[baseline,{...value,trainedThrough:"2022-12",frozenAt:"2022-12-01T00:00:00.000Z"}]}).status,"ABSTAIN");
+ const confirmationBaseline=run("PASSIVE_INDEX","confirmation",5000),confirmationValue=run("VALUE","confirmation",9000);
+ for(const reused of [{...confirmationValue,runRevisionId:value.runRevisionId},{...confirmationValue,periods:confirmationValue.periods.map((p,i)=>i===0?{...p,evidenceRevisionId:value.periods[0].evidenceRevisionId}:p)}]){
+  const r=confirmStrategySelection({selection:input,proposedSelection:selected,confirmationRuns:[confirmationBaseline,reused],asOf:confirmationAt});
+  assert.equal(r.status,"ABSTAIN");assert.equal(r.reason,"CONFIRMATION_EVIDENCE_REUSED");
+ }
  const fallback=selectStrategyForConfirmation({...input,validationRuns:[baseline,run("VALUE","validation",1000)]});
  assert.equal(fallback.status,"AWAITING_CONFIRMATION");assert.equal(fallback.researchCandidate.strategy,"PASSIVE_INDEX");
 });

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { validateEnvelope, type DataEnvelope } from "../../market-data-core/contracts";
 import { canonicalIdentity, type RegistryInstrument, type RegistryListing } from "../../market-data-core/identity";
-import { evaluateEnterpriseDcf } from "./discountedCashFlow";
+import { evaluateEnterpriseDcf, analyzeEnterpriseDcfSensitivity } from "./discountedCashFlow";
 import { analyzeAnnualFundamentals } from "./fundamentalAnalysis";
 import { statementSchema,type AnnualStatement } from "../../market-data-core/annualStatement";
 const date=z.iso.date(), time=z.iso.datetime({precision:3});
@@ -91,7 +91,7 @@ function readValuationInputs(input:ValuationInputs,ctx:Context,base:{issuerId:st
  * itself authenticate statements or prove the complete capital bridge. */
 export function evaluateCommonEquity(input:{
   annualEvidence:unknown;dcfRequest:unknown;capitalEvidence:unknown;quoteEvidence:unknown;
-  registry:{instrument:RegistryInstrument;listing:RegistryListing};context:unknown;
+  registry:{instrument:RegistryInstrument;listing:RegistryListing};context:unknown;sensitivityGrid?:unknown;
 }){
   const ctx=contextSchema.parse(input.context);
   if(Date.parse(ctx.asOf)>Date.parse(ctx.observedAt))throw Error("EQUITY_CONTEXT_INVALID");
@@ -103,20 +103,27 @@ export function evaluateCommonEquity(input:{
   const adjustment=atoms(a.nonOperatingCash)+atoms(a.otherNonOperatingAssets)-atoms(a.interestBearingDebt)-
     atoms(a.preferredClaims)-atoms(a.nonControllingInterests)-atoms(a.otherSeniorClaims);
   const shares=atoms(a.fullyDilutedCommonShares),price=atoms(v.price,12);
-  const values=dcf.scenarios.map(s=>{
-    const equity=atoms(s.enterpriseValue)+adjustment;
+  const equityAt=(enterpriseValue:string)=>{
+    const equity=atoms(enterpriseValue)+adjustment;
     if(equity<=0n)return null;
     // Margin of safety = (intrinsic value - price) / intrinsic value.
     // Use the unrounded quotient of the DCF output and share count.
-    return {name:s.name,equityValue:format(equity),valuePerShare:format(rounded(equity*scale,shares)),
+    return {equityValue:format(equity),valuePerShare:format(rounded(equity*scale,shares)),
       marginOfSafety:format(rounded((equity*scale*scale-price*shares)*scale,equity*scale*scale))};
-  });
+  };
+  const values=dcf.scenarios.map(s=>{const equity=equityAt(s.enterpriseValue);return equity?{name:s.name,...equity}:null;});
   if(values.some(s=>s===null))return unavailable("NONPOSITIVE_EQUITY");
+  const sensitivity=input.sensitivityGrid===undefined?null:analyzeEnterpriseDcfSensitivity(input.annualEvidence,input.dcfRequest,input.sensitivityGrid);
+  const stressMargins=sensitivity?.status==="AVAILABLE"?(()=>{
+    const low=equityAt(sensitivity.stressRange.low),high=equityAt(sensitivity.stressRange.high);
+    return low&&high?{status:"AVAILABLE" as const,low:low.marginOfSafety,high:high.marginOfSafety}:
+      {status:"NONPOSITIVE_STRESS_EQUITY" as const,low:null,high:null};
+  })():null;
   return {status:"AVAILABLE" as const,method:"COMMON_EQUITY_DCF_V1" as const,authority:"NONE" as const,
     issuerId:dcf.issuerId,instrumentId:identity.instrumentId,listingId:identity.listingId,currency:dcf.currency,
     asOf:ctx.asOf,marketDate:v.marketDate,marketPrice:v.price,
     revisions:{annual:dcf.sourceRevisionId,capital:cap.revisionId,quote:q.revisionId},
-    scenarios:values.filter((s):s is NonNullable<typeof s>=>s!==null)};
+    scenarios:values.filter((s):s is NonNullable<typeof s>=>s!==null),sensitivity,stressMargins};
 }
 
 const relativeContextSchema=contextSchema.extend({annualPolicyId:id}).strict();

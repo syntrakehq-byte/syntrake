@@ -61,7 +61,7 @@ export function analyzeAnnualFundamentals(currentRaw:unknown,priorRaw:unknown,co
     reportingCurrency:null,periodEnd:null,revisionIds:[] as string[],
     metrics:Object.fromEntries(names.map(name=>[name,missing("EVIDENCE_UNAVAILABLE")])) as Record<MetricName,Metric>};
   const s=current.value, prior=accept(priorRaw,context);
-  const p=prior&&comparable(s,prior.value)?prior:null;
+  const p=prior&&prior.revisionId!==current.revisionId&&comparable(s,prior.value)?prior:null;
   const metrics=calculateAnnualMetrics(s,p?.value??null);
   const n=Object.values(metrics).filter(x=>x.value!==null).length;
   return {status:n===0?"UNAVAILABLE" as const:n===names.length?"AVAILABLE" as const:"PARTIAL" as const,

@@ -56,3 +56,8 @@ test("large decimals use integer arithmetic; explicit zero capex remains valid",
   assert.equal(r.metrics.operatingMargin.value,"0.333333");
   assert.equal(r.metrics.freeCashFlow.value,"300.000000");
 });
+
+test("distinct annual periods must not share a revision identity",()=>{
+ const r=analyzeAnnualFundamentals(envelope(),{...previous,revisionId:"current"},ctx);
+ assert.equal(r.metrics.revenueGrowth.value,null);assert.deepEqual(r.revisionIds,["current"]);
+});

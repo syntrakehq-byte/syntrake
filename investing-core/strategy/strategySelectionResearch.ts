@@ -25,7 +25,7 @@ function accept(raw:unknown,p:Policy,window:readonly string[],asOf:string){
  if(r.currency!==p.currency||r.benchmarkId!==p.benchmarkId||r.universeRevisionId!==p.universeRevisionId||
  r.cashFlowPolicyId!==p.cashFlowPolicyId||r.costModelRevisionId!==p.costModelRevisionId||
  r.trainedThrough>=p.selectionStart||r.frozenAt>=p.selectionStart+"-01T00:00:00.000Z"||
- r.trainedThrough>r.frozenAt.slice(0,7)||r.observedAt>asOf||r.observedAt<next(window.at(-1)!)+"-01T00:00:00.000Z"||
+ next(r.trainedThrough)+"-01T00:00:00.000Z">r.frozenAt||r.observedAt>asOf||r.observedAt<next(window.at(-1)!)+"-01T00:00:00.000Z"||
  r.periods.length!==window.length||r.periods.some((x,i)=>x.month!==window[i])||
  new Set(r.periods.map(x=>x.evidenceRevisionId)).size!==r.periods.length)return null;
  return r;
@@ -100,7 +100,11 @@ export function confirmStrategySelection(input:{selection:Parameters<typeof sele
  const runs=input.confirmationRuns.map(x=>accept(x,p,w,input.asOf));
  if(runs.some(x=>x===null))return fail("CONFIRMATION_EVIDENCE_INVALID");
  const valid=runs.filter((r):r is Run=>r!==null);
- if(new Set(valid.map(r=>r.strategy)).size!==valid.length||expected.some(e=>!valid.some(r=>hash(version(r))===hash(e))))return fail("FROZEN_MODEL_MISMATCH");
+ if(new Set(valid.map(r=>r.strategy)).size!==valid.length||new Set(valid.map(r=>r.runRevisionId)).size!==valid.length||expected.some(e=>!valid.some(r=>hash(version(r))===hash(e))))return fail("FROZEN_MODEL_MISMATCH");
+ const selectionRuns=input.selection.validationRuns.map(x=>runSchema.parse(x));
+ const usedRuns=new Set(selectionRuns.map(r=>r.runRevisionId));
+ const usedEvidence=new Set(selectionRuns.flatMap(r=>r.periods.map(p=>p.evidenceRevisionId)));
+ if(valid.some(r=>usedRuns.has(r.runRevisionId)||r.periods.some(p=>usedEvidence.has(p.evidenceRevisionId))))return fail("CONFIRMATION_EVIDENCE_REUSED");
  const all=valid.map(metrics);
  const baseline=all.find(m=>m.strategy===selected.baseline.strategy)!,candidate=all.find(m=>m.strategy===selected.researchCandidate.strategy)!;
  const relativeExcessBps=excess(candidate.wealthNumerator,baseline.wealthNumerator);
@@ -109,6 +113,6 @@ export function confirmStrategySelection(input:{selection:Parameters<typeof sele
  reason:passed?null:"CONFIRMATION_DID_NOT_MEET_POLICY",asOf:input.asOf,selectionRevisionId:selected.revisionId,
  confirmationEvidenceDigest:hash([...valid].sort((a,b)=>a.strategy.localeCompare(b.strategy))),baseline:publicMetrics(baseline),candidate:publicMetrics(candidate),
  relativeExcessBps:relativeExcessBps.toString(),researchCandidate:passed?selected.researchCandidate:null,selectedStrategy:null,orders:null,
- limitations:["SINGLE_HISTORICAL_CONFIRMATION_NOT_PROOF_OF_FUTURE_PERFORMANCE","NO_MULTIPLE_TESTING_OR_REGIME_VALIDATION","NO_AUTHENTICATED_MANDATE_OR_EXECUTION_AUTHORITY"]};
+ limitations:["MONTH_END_DRAWDOWN_NOT_INTRAMONTH_MAXIMUM","SINGLE_HISTORICAL_CONFIRMATION_NOT_PROOF_OF_FUTURE_PERFORMANCE","NO_MULTIPLE_TESTING_OR_REGIME_VALIDATION","NO_AUTHENTICATED_MANDATE_OR_EXECUTION_AUTHORITY"]};
  return {...result,revisionId:hash(result)};
 }

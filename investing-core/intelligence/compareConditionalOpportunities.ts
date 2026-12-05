@@ -19,7 +19,7 @@ export function compareConditionalOpportunities(input:{opportunities:readonly Op
  const c=p.data;
  if(input.opportunities.length!==c.members.length||new Set(c.members.map(m=>m.issuerId)).size!==c.members.length||
  new Set(c.members.map(m=>m.instrumentId)).size!==c.members.length||new Set(c.members.map(m=>m.listingId)).size!==c.members.length)return fail("COHORT_IDENTITY_INVALID");
- const rows:{issuerId:string;instrumentId:string;listingId:string;opportunityRevisionId:string;decisionRevisionId:string;reviewRevisionId:string;conditionalAction:"BUY_RESEARCH"|"HOLD_RESEARCH"|"SELL_RESEARCH"|"ABSTAIN";conservativeMargin:string;centralMargin:string;scenarioSpread:string;terminalFraction:string}[]=[];
+ const rows:{issuerId:string;instrumentId:string;listingId:string;opportunityRevisionId:string;decisionRevisionId:string;reviewRevisionId:string;conditionalAction:"BUY_RESEARCH"|"HOLD_RESEARCH"|"SELL_RESEARCH"|"ABSTAIN";conservativeMargin:string;robustConservativeMargin:string;centralMargin:string;scenarioSpread:string;terminalFraction:string}[]=[];
  let grid:string|null=null,quoteDate:string|null=null,policyRevisionId:string|null=null;
  for(const member of [...c.members].sort((a,b)=>a.issuerId.localeCompare(b.issuerId))){
   const matches=input.opportunities.filter(o=>o?.registry?.instrument?.issuerId===member.issuerId&&o.registry.instrument.instrumentId===member.instrumentId&&o.registry.listing?.listingId===member.listingId);
@@ -37,13 +37,13 @@ export function compareConditionalOpportunities(input:{opportunities:readonly Op
   const review=reviewConditionalDecision(args,d);
   if(review.status!=="NUMERICAL_CROSSCHECK_PASS")return fail("MEMBER_NUMERICAL_REVIEW_BLOCKED");
   rows.push({...member,opportunityRevisionId:r.revisionId,decisionRevisionId:d.revisionId,reviewRevisionId:review.revisionId,
-   conditionalAction:d.conditionalAction,conservativeMargin:d.observations.conservativeMargin,centralMargin:d.observations.centralMargin,
+   conditionalAction:d.conditionalAction,conservativeMargin:d.observations.conservativeMargin,centralMargin:d.observations.centralMargin,robustConservativeMargin:d.observations.robustConservativeMargin,
    scenarioSpread:d.observations.scenarioSpread,terminalFraction:d.observations.centralTerminalValueFraction});
  }
  const entries=rows.filter(x=>x.conditionalAction==="BUY_RESEARCH");
  const dominates=(a:typeof rows[number],b:typeof rows[number])=>{
-  const x=[exact(a.conservativeMargin),-exact(a.scenarioSpread),-exact(a.terminalFraction)];
-  const y=[exact(b.conservativeMargin),-exact(b.scenarioSpread),-exact(b.terminalFraction)];
+  const x=[exact(a.robustConservativeMargin),-exact(a.scenarioSpread),-exact(a.terminalFraction)];
+  const y=[exact(b.robustConservativeMargin),-exact(b.scenarioSpread),-exact(b.terminalFraction)];
   return x.every((v,i)=>v>=y[i])&&x.some((v,i)=>v>y[i]);
  };
  const result={status:"CONDITIONAL_COMPARISON" as const,authority:"NONE" as const,asOf:c.asOf,currency:c.currency,marketDate:quoteDate,
