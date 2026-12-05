@@ -67,7 +67,7 @@ export function projectDeclaredGoal(profile:Profile,raw:unknown){
  const initial=BigInt(r.initialAllocatedMinor),reserve=BigInt(profile.liquidity.minimumMinor);
  if(initial>0n&&(!profile.declaredCapital||initial+reserve>BigInt(profile.declaredCapital.amountMinor)))return unavailable("DECLARED_CAPITAL_OR_LIQUIDITY_BREACH");
  if(new Set(r.contributionIds).size!==r.contributionIds.length)return unavailable("DUPLICATE_CONTRIBUTION");
- const contributions=[];
+ const contributions:Profile["plannedContributions"][number][]=[];
  for(const cid of r.contributionIds){
   const c=profile.plannedContributions.find(c=>c.id===cid);
   if(!c||c.currency!==r.currency||c.dueDate<start||c.dueDate>end)return unavailable("CONTRIBUTION_INVALID_OR_OUTSIDE_GOAL");
