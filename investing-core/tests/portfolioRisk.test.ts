@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {assessConditionalPortfolioRisk} from "../portfolio/portfolioRisk";
+import {comparePortfolioResearchMethods} from "../strategy/metaIntelligence";
 import {optimizeConditionalMinimumVariance} from "../portfolio/minimumVariance";
 import {optimizeConditionalRiskParity} from "../portfolio/riskParity";
 import {optimizeConditionalMeanVariance} from "../portfolio/meanVariance";
@@ -167,4 +168,20 @@ test("HRP uses existing return evidence and rejects candidate exceeding policy c
  assert.deepEqual(optimizeConditionalHierarchicalRiskParity({...loose,series:[...loose.series].reverse()},settings),r);
  assert.equal(optimizeConditionalHierarchicalRiskParity({...loose,series:[loose.series[0]]},settings).status,"UNAVAILABLE");
  assert.equal(optimizeConditionalHierarchicalRiskParity(loose,{...settings,diagonalShrinkageBps:0}).status,"UNAVAILABLE");
+});
+
+test("meta comparison invokes existing methods and abstains from automatic selection",()=>{
+ const settings={diagonalShrinkageBps:1000,maxSweeps:100,riskParityToleranceBps:10,meanVariance:null,blackLitterman:null};
+ const r=comparePortfolioResearchMethods(input,settings);
+ assert.equal(r.status,"CONDITIONAL_COMPARISON");assert.equal(r.candidates.length,7);
+ assert.equal(r.candidates.find(c=>c.method==="MINIMUM_VARIANCE")?.status,"CONDITIONAL_RESEARCH");
+ assert.equal(r.candidates.find(c=>c.method==="RISK_PARITY")?.status,"CONDITIONAL_RESEARCH");
+ assert.equal(r.candidates.find(c=>c.method==="HIERARCHICAL_RISK_PARITY")?.status,"UNAVAILABLE");
+ assert.equal(r.candidates.find(c=>c.method==="BLACK_LITTERMAN")?.reason,"REVIEWED_REFERENCE_AND_VIEWS_REQUIRED");
+ assert.equal(r.selectedMethod,null);assert.equal(r.selectedStrategy,null);assert.equal(r.executionEligibility,"UNAVAILABLE");
+ assert.deepEqual(comparePortfolioResearchMethods({...input,series:[...input.series].reverse()},settings),r);
+ const missing=comparePortfolioResearchMethods({...input,series:[]},settings);
+ assert.equal(missing.status,"ABSTAIN");assert.ok(missing.candidates.every(c=>c.status==="UNAVAILABLE"));
+ const breached=comparePortfolioResearchMethods({...input,context:{...input.context,maxAnnualizedVolatilityBps:0}},settings);
+ assert.equal(breached.status,"ABSTAIN");assert.deepEqual(breached.historicalRiskParetoMethods,[]);
 });
