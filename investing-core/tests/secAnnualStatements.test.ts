@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
+import type {SecIssuerCapitalInventory} from "../../market-data-core/secCapitalFacts";
+import {reconcileReportedCapital} from "../intelligence/capitalReconciliation";
 import {parseSecIssuerCatalog} from "../../market-data-core/secIssuerCatalog";
 import {parseNasdaqDirectory} from "../../market-data-core/nasdaqResearchUniverse";
 import {researchNasdaqIssuerBatch} from "../intelligence/issuerResearch";
@@ -60,11 +62,19 @@ test("capital inventory uses latest original quarterly filing, preserves fact se
   const q=(val:number,end="2026-09-30",start?:string)=>({val,end,...(start?{start}:{}),accn:latest,form:"10-Q",filed:"2026-11-01"});
   const x=company(),g=x.facts["us-gaap"];
   g.CashAndCashEquivalentsAtCarryingValue=unit(fact(300,undefined),q(350));
-  const evidence=normalizeSecAnnualStatements({...x,facts:{...x.facts,
+  const quarterlyFacts={...x,facts:{...x.facts,
     "us-gaap":{...g,LongTermDebtCurrent:unit(q(200),q(201)),LongTermDebtNoncurrent:unit(q(800)),
       WeightedAverageNumberOfDilutedSharesOutstanding:{units:{shares:[q(120,"2026-09-30","2026-07-01")]}}},
     dei:{EntityCommonStockSharesOutstanding:{units:{shares:[q(100,"2026-10-25")]}}}
-  }},{...filings,filings:{recent}},mapping,observedAt);
+  } };
+  const quarterlyFilings={...filings,filings:{recent}};
+  const evidence=normalizeSecAnnualStatements(quarterlyFacts,quarterlyFilings,mapping,observedAt);
+  const research=normalizeSecIssuerAnnualResearch(quarterlyFacts,quarterlyFilings,mapping.cik,observedAt);
+  assert.ok(research.capital);
+  assert.equal("issuerId" in research.capital,false);
+  assert.equal(research.capital.bridgeAuthority,"NONE");
+  assert.equal(research.capital.revisionId,evidence.capital?.revisionId);
+  assert.deepEqual(research.capital.facts,evidence.capital?.facts);
   const capital=evidence.capital;assert.ok(capital);assert.equal(capital.accession,latest);
   assert.equal(capital.bridgeAuthority,"NONE");
   const find=(tag:string)=>capital.facts.find(f=>f.tag===tag);
@@ -80,7 +90,7 @@ test("capital inventory uses latest original quarterly filing, preserves fact se
 test("issuer-level research reuses annual facts and metrics without fabricating a canonical issuer UUID",()=>{
  const r=normalizeSecIssuerAnnualResearch(company(),filings,"0000320193",observedAt);
  assert.equal(r.scope,"SEC_ISSUER_RESEARCH");assert.equal(r.authority,"NONE");assert.equal(r.cik,"0000320193");
- assert.equal("issuerId" in r.current,false);assert.equal(r.accession,accn);
+ assert.equal("issuerId" in r.current,false);assert.equal(r.accession,accn);assert.equal(r.capital,null);
  const metrics=calculateAnnualMetrics(r.current,r.prior);
  assert.equal(metrics.operatingMargin.value,"0.200000");assert.equal(metrics.revenueGrowth.value,"0.250000");assert.equal(metrics.netDebt.value,null);
  assert.throws(()=>normalizeSecIssuerAnnualResearch(company(),filings,"0000789019",observedAt),/SEC_IDENTITY_MISMATCH/);
@@ -106,4 +116,29 @@ test("research pipeline abstains on missing FIGI and unapproved source rights wi
  const r=await researchNasdaqIssuerBatch(sec,directory,options);
  assert.equal(calls,1);assert.equal(r.rows[0].status,"IDENTITY_REVIEW_REQUIRED");
  assert.equal(r.rows[0].financials,null);assert.equal(r.rows[0].instrumentEligibility,"UNAVAILABLE");
+});
+
+test("capital reconciliation preserves dated accounting subtotals without inventing total debt or fully diluted shares",()=>{
+ const date="2026-09-30";
+ const fact=(tag:string,value:string|null,status:"AVAILABLE"|"MISSING"|"CONFLICT"="AVAILABLE")=>({taxonomy:"us-gaap",tag,unit:"USD",kind:"BALANCE",start:null,end:date,value,status});
+ const inventory:SecIssuerCapitalInventory={status:"PARTIAL",cik:mapping.cik,accession:accn,form:"10-Q",reportDate:date,filingAcceptedAt:"2026-11-01T10:00:00.000Z",observedAt,revisionId:"test",sourceDocumentUri:"https://www.sec.gov",bridgeAuthority:"NONE",missingReview:["DEBT_COMPONENT_OVERLAP"],facts:[
+  fact("LongTermDebtCurrent","100"),fact("LongTermDebtNoncurrent","800"),
+  fact("FinanceLeaseLiabilityCurrent","10"),fact("FinanceLeaseLiabilityNoncurrent","20"),
+  fact("LongTermDebtAndFinanceLeaseObligationsCurrent","110"),fact("LongTermDebtAndFinanceLeaseObligationsNoncurrent","820"),
+  fact("CashAndCashEquivalentsAtCarryingValue","350"),fact("OperatingLeaseLiabilityCurrent","40"),
+  {...fact("EntityCommonStockSharesOutstanding","100"),taxonomy:"dei",unit:"shares",kind:"COVER",end:"2026-10-25"},
+  {...fact("WeightedAverageNumberOfDilutedSharesOutstanding","120"),unit:"shares",kind:"DURATION",start:"2026-07-01"}
+ ]};
+ const result=reconcileReportedCapital(inventory);
+ assert.equal(result.reportedLongTermDebt.value,"900");assert.equal(result.reportedFinanceLeases.value,"30");
+ assert.equal(result.reportedDebtAndFinanceLeases.value,"930");assert.equal(result.debtComponentConsistency,"ARITHMETIC_MATCH");
+ assert.equal(result.reportedOperatingLeases.status,"MISSING");assert.equal(result.reportedOperatingLeases.value,null);
+ assert.equal(result.reportedCoverShares.value,"100");assert.equal(result.reportedWeightedAverageDilutedShares.value,"120");
+ assert.equal(result.totalDebt,null);assert.equal(result.netDebt,null);assert.equal(result.fullyDilutedPointInTimeShares,null);assert.equal(result.equityBridge,null);
+ const changed={...inventory,facts:inventory.facts.map(f=>f.tag==="LongTermDebtAndFinanceLeaseObligationsCurrent"?{...f,value:"111"}:f)};
+ assert.equal(reconcileReportedCapital(changed).debtComponentConsistency,"ARITHMETIC_MISMATCH");
+ const conflict={...inventory,facts:[...inventory.facts,fact("LongTermDebtCurrent","101")]};
+ assert.equal(reconcileReportedCapital(conflict).reportedLongTermDebt.status,"CONFLICT");
+ const stale={...inventory,facts:inventory.facts.map(f=>f.tag==="LongTermDebtCurrent"?{...f,end:"2026-06-30"}:f)};
+ assert.equal(reconcileReportedCapital(stale).reportedLongTermDebt.status,"CONFLICT");
 });
