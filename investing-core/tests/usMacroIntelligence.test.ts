@@ -33,3 +33,12 @@ test("fixed sources are rights gated and isolated on failure",async()=>{
  assert.equal(result.evidence.length,3);
  calls.length=0;await readUsMacroEvidence({approvedRightsPolicyIds:[],clock:()=>new Date(at),transport});assert.equal(calls.length,0);
 });
+
+test("missing prior-year CPI leaves latest change unavailable and labels older comparable data",()=>{
+ const missing={...bls,Results:{series:[{seriesID:"CUUR0000SA0",data:[
+ {year:"2026",period:"M10",value:"312"},{year:"2025",period:"M10",value:"-"},
+ {year:"2026",period:"M09",value:"309"},{year:"2025",period:"M09",value:"300"}]},bls.Results.series[1]]}};
+ const r=describeUsMacro(parseBlsMacro(missing,at),at,rights);
+ assert.equal(r.inflationYoY,null);assert.equal(r.latestCpiPeriod,"2026-10-01");
+ assert.equal(r.latestComparableInflationYoY?.period,"2026-09-01");assert.equal(r.latestComparableInflationYoY?.basisPoints,"300");
+});
