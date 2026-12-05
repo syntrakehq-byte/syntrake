@@ -20,6 +20,11 @@ async function main(){
   assert.ok(anchors.annualPeriods>=2);assert.ok(anchors.revenueGrowth);assert.ok(anchors.operatingMargin);
   assert.equal(anchors.forecastAssumptions,null);assert.equal(anchors.waccBps,null);
   console.log("ISSUER_HISTORICAL_ANCHORS",JSON.stringify({ticker:row.ticker,periods:anchors.annualPeriods,revenueGrowth:anchors.revenueGrowth,operatingMargin:anchors.operatingMargin,forecastAssumptions:anchors.forecastAssumptions}));
+  const distributions=row.financials.distributions;
+  assert.equal(distributions.status,"PARTIAL","AAPL/MSFT annual dividend disclosures required");
+  assert.ok(distributions.facts.some(f=>f.status==="AVAILABLE"&&(f.meaning==="DECLARED_PER_SHARE"||f.meaning==="REPORTED_CASH_PAID"||f.meaning==="COMMON_CASH_PAID")));
+  assert.equal(distributions.events,null);assert.equal(distributions.coverage,null);assert.equal(distributions.totalReturnAuthority,"NONE");
+  console.log("ISSUER_DISTRIBUTIONS_LIVE",JSON.stringify({ticker:row.ticker,accession:distributions.accession,available:distributions.facts.filter(f=>f.status==="AVAILABLE"),coverage:distributions.coverage}));
   const capital=row.financials.capital;
   assert.ok(capital,"fresh original SEC capital inventory required for this live sample");
   const reconciled=row.financials.capitalReconciliation;

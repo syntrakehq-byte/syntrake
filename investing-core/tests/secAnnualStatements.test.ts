@@ -163,3 +163,21 @@ test("same accession comparatives provide historical anchors, never forecast def
  const gap={...e,annualHistory:[e.annualHistory[0],e.annualHistory[2]]};
  assert.equal(deriveHistoricalAssumptionAnchors(gap,observedAt,[SEC_ANNUAL_POLICY]).status,"UNAVAILABLE");
 });
+
+test("SEC dividend and split disclosures retain accounting periods and do not infer ex-dates or coverage",()=>{
+ const x=company(),g={...x.facts["us-gaap"],
+ CommonStockDividendsPerShareDeclared:{units:{"USD/shares":[fact(1.25,"2025-01-01"),fact(1.1,"2024-01-01","2024-12-31")]}},
+ PaymentsOfDividends:unit(fact(100,"2025-01-01")),
+ PaymentsOfDividendsCommonStock:unit(fact(100,"2025-01-01"),fact(101,"2025-01-01")),
+ StockholdersEquityNoteStockSplitConversionRatio1:{units:{pure:[fact(4,undefined,"2025-06-01")]}}};
+ const r=normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":g}},filings,mapping.cik,observedAt).distributions;
+ assert.equal(r.status,"PARTIAL");assert.equal(r.authority,"NONE");
+ const find=(tag:string)=>r.facts.find(f=>f.tag===tag&&f.periodEnd==="2025-12-31");
+ assert.equal(find("CommonStockDividendsPerShareDeclared")?.value,"1.25");
+ assert.equal(find("PaymentsOfDividends")?.value,"100");
+ assert.equal(find("PaymentsOfDividendsCommonStock")?.status,"CONFLICT");
+ assert.equal(r.facts.find(f=>f.meaning==="REPORTED_SPLIT_RATIO")?.value,"4");
+ assert.equal(r.events,null);assert.equal(r.coverage,null);assert.equal(r.totalReturnAuthority,"NONE");
+ const absent=normalizeSecIssuerAnnualResearch(company(),filings,mapping.cik,observedAt).distributions;
+ assert.equal(absent.status,"UNAVAILABLE");assert.equal(absent.events,null);
+});
