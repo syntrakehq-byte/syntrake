@@ -17,6 +17,11 @@ async function main(){
   assert.ok(row.financials.industry);assert.equal(row.financials.quality.authority,"NONE");
   const capital=row.financials.capital;
   assert.ok(capital,"fresh original SEC capital inventory required for this live sample");
+  const reconciled=row.financials.capitalReconciliation;
+  assert.ok(reconciled);assert.equal(reconciled.sourceRevisionId,capital.revisionId);
+  assert.equal(reconciled.equityBridge,null);assert.equal(reconciled.fullyDilutedPointInTimeShares,null);
+  assert.equal(reconciled.totalDebt,null);assert.equal(reconciled.authority,"NONE");
+  console.log("ISSUER_CAPITAL_RECONCILIATION",JSON.stringify({ticker:row.ticker,reportedLongTermDebt:reconciled.reportedLongTermDebt,reportedCash:reconciled.reportedCash,reportedCoverShares:reconciled.reportedCoverShares,debtComponentConsistency:reconciled.debtComponentConsistency}));
   assert.equal(capital.cik,row.cik);assert.equal(capital.bridgeAuthority,"NONE");
   assert.equal("issuerId" in capital,false);
   assert.ok(capital.facts.some(f=>f.status==="AVAILABLE"));
