@@ -83,6 +83,7 @@ export async function readIntegratedPublicResearch(core?:Parameters<typeof readP
    revisions:r.financials?.revisionIds??[],operatingMargin:r.financials?.metrics.operatingMargin.value??null,
    revenueGrowth:r.financials?.metrics.revenueGrowth.value??null,
    netMargin:r.financials?.metrics.netMargin.value??null,freeCashFlow:r.financials?.metrics.freeCashFlow.value??null,
+   reportedDebtFinancing:r.financials?.debtFinancing??null,
    operatingValuationAnchors:r.financials?.historicalAssumptionAnchors.status==="PARTIAL"?r.financials.historicalAssumptionAnchors.operatingInputs:null,
    currency:r.financials?.reportingCurrency??null,indicativeQuote:sampleQuotes[r.ticker]??null,identityCorroboration:r.identityCorroboration?{status:r.identityCorroboration.status,source:PUBLIC_IDENTITY_TEST_SOURCE,revisionId:r.identityCorroboration.status==="CORROBORATED_RESEARCH"?r.identityCorroboration.revisionId:null}:null}))??null,
   costOfCapitalEvidence:assessCostOfCapitalEvidence(erp,completedAt,[IMPLIED_ERP_RESEARCH_POLICY]),
