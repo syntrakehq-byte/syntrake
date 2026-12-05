@@ -3,7 +3,7 @@ import {z} from "zod";
 import {analyzeAnnualFundamentals} from "./fundamentalAnalysis";
 import {projectEnterpriseDcf} from "./dcfScenarioProjection";
 import {evaluateCommonEquity,evaluateRelativeValuation} from "./equityValuation";
-import {analyzeEnterpriseDcfSensitivity} from "./discountedCashFlow";
+import {analyzeEnterpriseDcfSensitivity,solveConditionalFcffGrowth} from "./discountedCashFlow";
 import type {RegistryInstrument,RegistryListing} from "../../market-data-core/identity";
 
 const time=z.iso.datetime({precision:3}),id=z.string().min(1).max(128);
@@ -61,6 +61,7 @@ export function evaluateOpportunityResearch(input:{
  const relative=evaluateRelativeValuation({...v,context:{...valuationContext,annualPolicyId:x.annualPolicyId}});
  const intrinsic=projection.status==="AVAILABLE"?evaluateCommonEquity({...v,dcfRequest:projection.request,context:valuationContext}):null;
  const sensitivity=projection.status==="AVAILABLE"?analyzeEnterpriseDcfSensitivity(input.annualEvidence,projection.request,input.sensitivityGrid):null;
+ const reverseDcf=projection.status==="AVAILABLE"&&"estimatedEnterpriseValue" in relative&&relative.status==="PARTIAL"&&relative.estimatedEnterpriseValue!==null&&relative.revisions.annual===projection.annualRevisionId?solveConditionalFcffGrowth(input.annualEvidence,projection.request,relative.estimatedEnterpriseValue):null;
  const blockers=[...operationalBlockers] as string[];
  if(projection.status!=="AVAILABLE")blockers.push("CONDITIONAL_DCF_UNAVAILABLE:"+projection.reason);
  if(intrinsic===null)blockers.push("INTRINSIC_VALUE_UNAVAILABLE");
@@ -69,7 +70,7 @@ export function evaluateOpportunityResearch(input:{
  if(!sensitivity||sensitivity.status!=="AVAILABLE")blockers.push("COMPLETE_SENSITIVITY_GRID_UNAVAILABLE");
  blockers.push("CERTIFIED_TOTAL_RETURN_RISK_UNAVAILABLE");
  const result={status:"PARTIAL" as const,scope:"CANONICAL_CONDITIONAL_OPPORTUNITY_RESEARCH" as const,authority:"NONE" as const,
-  issuerId,asOf:x.asOf,annual,projection,intrinsic,relative,sensitivity,blockers,investmentEligibility:"UNAVAILABLE" as const,
+  issuerId,asOf:x.asOf,annual,projection,intrinsic,relative,sensitivity,reverseDcf,blockers,investmentEligibility:"UNAVAILABLE" as const,
   investmentRanking:null,expectedReturn:null,allocation:null};
  return {...result,revisionId:digest(result)};
 }

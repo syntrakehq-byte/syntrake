@@ -129,3 +129,52 @@ export function analyzeEnterpriseDcfSensitivity(annualEvidence:unknown,request:u
     validCells:valid.length,totalCells:cells.length,probability:null,confidenceInterval:null,
     limitations:["CENTRAL_FCFF_HELD_FIXED","STRESS_GRID_NOT_PROBABILITY_DISTRIBUTION","ASSUMPTIONS_NOT_EMPIRICALLY_VALIDATED","NO_EQUITY_BRIDGE"]};
 }
+
+/** Reverse DCF: solve the constant growth of FCFF AFTER the first projected
+ * year, keeping that first-year FCFF, WACC and terminal growth fixed.
+ * Reuses the existing exact DCF calculation. This is a grid bracket, not
+ * an empirical forecast or the unique expectations of the market.
+ * Target EV must come from the same reviewed equity/quote bridge in the
+ * calling orchestration. No conversion of a share price directly into EV.
+ */
+export function solveConditionalFcffGrowth(annualEvidence:unknown,request:unknown,targetEnterpriseValue:unknown){
+ const fail=(reason:string)=>({status:"UNAVAILABLE" as const,authority:"NONE" as const,reason,impliedGrowthBps:null});
+ const x=inputSchema.safeParse(request);
+ const target=z.string().regex(/^(?:0|[1-9][0-9]{0,29})(?:[.][0-9]{1,6})?$/).safeParse(targetEnterpriseValue);
+ if(!x.success||!target.success||x.data.asOf>x.data.observedAt||atoms(target.data)<=0n)return fail("INVALID_REVERSE_DCF_INPUT");
+ const baseline=evaluateEnterpriseDcf(annualEvidence,x.data);
+ if(baseline.status!=="AVAILABLE")return fail("BASE_DCF_UNAVAILABLE");
+ const central=x.data.scenarios.find(s=>s.name==="CENTRAL")!;
+ const first=atoms(central.annualFcff[0]),goal=atoms(target.data);
+ if(first<=0n)return fail("POSITIVE_FIRST_YEAR_FCFF_REQUIRED");
+ const low=-9000,high=10000;
+ const at=(growth:number)=>{
+  const flows=Array.from({length:central.annualFcff.length},(_,i)=>format(rounded(first*(bps+BigInt(growth))**BigInt(i),bps**BigInt(i))));
+  const s=scenario.safeParse({...central,annualFcff:flows});
+  return s.success?calculate(s.data).enterprise:null;
+ };
+ const minimum=at(low),maximum=at(high);
+ if(minimum===null||maximum===null||minimum>maximum)return fail("REVERSE_DCF_DOMAIN_INVALID");
+ const shared={authority:"NONE" as const,method:"CONSTANT_FCFF_GROWTH_AFTER_YEAR_ONE_V1" as const,asOf:baseline.asOf,
+  issuerId:baseline.issuerId,currency:baseline.currency,sourceRevisionId:baseline.sourceRevisionId,
+  assumptionId:central.assumptionId,firstYearFcff:central.annualFcff[0],forecastYears:central.annualFcff.length,
+  waccBps:central.waccBps,terminalGrowthBps:central.terminalGrowthBps,targetEnterpriseValue:format(goal),
+  searchDomainBps:{low,high},domainEnterpriseValue:{low:format(minimum),high:format(maximum)},
+  impliedGrowthBps:null,limitations:["CONDITIONAL_ON_FIXED_FCFF_WACC_TERMINAL_GROWTH","TECHNICAL_SEARCH_DOMAIN_NOT_EMPIRICAL_RANGE","NOT_REVENUE_GROWTH_OR_EXPECTED_RETURN","NO_UNIQUE_MARKET_EXPECTATIONS_OR_ORDER_AUTHORITY"]};
+ if(goal<minimum||goal>maximum)return {...shared,status:"OUTSIDE_SEARCH_DOMAIN" as const,reason:goal<minimum?"TARGET_BELOW_DOMAIN":"TARGET_ABOVE_DOMAIN",bracket:null};
+ let left=low,right=high;
+ while(left<right){
+  const mid=Math.floor((left+right)/2),value=at(mid);
+  if(value===null)return fail("REVERSE_DCF_DOMAIN_INVALID");
+  if(value>=goal)right=mid;else left=mid+1;
+ }
+ const upper=at(left);
+ if(upper===null)return fail("REVERSE_DCF_DOMAIN_INVALID");
+ const lowerBps=upper===goal?left:left-1;
+ const lower=at(lowerBps);
+ if(lower===null||lower>goal||upper<goal||lowerBps<low)return fail("REVERSE_DCF_BRACKET_INVALID");
+ return {...shared,status:"CONDITIONAL_BRACKET" as const,reason:null,
+  bracket:{lowerGrowthBps:lowerBps,upperGrowthBps:left,lowerEnterpriseValue:format(lower),upperEnterpriseValue:format(upper),
+   lowerResidual:format(lower-goal),upperResidual:format(upper-goal)},
+  gridExact:upper===goal};
+}
