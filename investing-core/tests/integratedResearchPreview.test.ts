@@ -21,6 +21,7 @@ test("bind only a recent exact-SHA immutable owner-scoped observation; no amount
  assert.equal(bindObservationForResearch({...snapshot,portfolioId:uuid(4)},receipt,observationId,sha,at),null);
  assert.equal(bindObservationForResearch(snapshot,{...receipt,coverage:{...coverage,nav:"123"}},observationId,sha,at),null);
  const r=composeIntegratedResearchReview(b,{scope:"FIXED_PUBLIC_SAMPLE_NOT_PORTFOLIO_HOLDINGS",completedAt:at,issuers:null,
+ costOfCapitalEvidence:{status:"UNAVAILABLE",authority:"NONE",impliedErpEvidence:null,reviewedIssuerBeta:null,reviewedMarginalDebtCost:null,reviewedTaxShield:null,reviewedMarketCapitalWeights:null,waccBps:null,companyCostOfEquityBps:null,blockers:[]},
  macro:{euroArea:null,us:null,longHorizon:{status:"UNAVAILABLE",authority:"NONE",waccBps:null,equityRiskPremiumBps:null,terminalGrowthBps:null,companyGrowthBps:null}},meta:null,sourceStatus:{issuer:"UNAVAILABLE",euroArea:"UNAVAILABLE",us:"UNAVAILABLE"}});
  assert.equal(r.portfolioRisk,null);assert.equal(r.valuation,null);assert.equal(r.orders,null);assert.equal(r.executionEligibility,"UNAVAILABLE");
 });
