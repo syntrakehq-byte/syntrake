@@ -76,9 +76,16 @@ function extractAnnualFacts(companyFacts:unknown,submissions:unknown,cik:string,
       totalDebt:null,cashAndEquivalents:v(["CashAndCashEquivalentsAtCarryingValue"],true,true)});
   };
   const start=currentStarts[0];
-  const priorEnd=new Date(Date.parse(start)-86400000).toISOString().slice(0,10);
-  const priorStarts=starts(gaap,f,priorEnd);
-  return {root,filing:f,current:make(start,f.reportDate),prior:priorStarts.length===1?make(priorStarts[0],priorEnd):null};
+  const history=[make(start,f.reportDate)];
+  // Same original accession, current observation, up to three consecutive years.
+  // Stop at the first missing or ambiguous period; never splice in a different filing.
+  while(history.length<3){
+    const end=new Date(Date.parse(history[history.length-1].periodStart)-86400000).toISOString().slice(0,10);
+    const candidates=starts(gaap,f,end);
+    if(candidates.length!==1)break;
+    history.push(make(candidates[0],end));
+  }
+  return {root,filing:f,current:history[0],prior:history[1]??null,history};
 }
 /** Caller must supply a server-reviewed issuer/CIK mapping, never a ticker guess or client-supplied identity. */
 export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:unknown,mapping:Mapping,observedAt:string):Evidence{
@@ -127,7 +134,8 @@ export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submission
     accession:e.filing.accn,filingAcceptedAt:e.filing.acceptedAt,
     sourceUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(cik))+"/"+e.filing.accn.replaceAll("-","")+"/"+e.filing.accn+"-index.htm",
     rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,
-    revisionIds:e.prior?[revision(e.current),revision(e.prior)]:[revision(e.current)]};
+    revisionIds:e.prior?[revision(e.current),revision(e.prior)]:[revision(e.current)],
+    annualHistory:e.history.map(facts=>({facts,revisionId:revision(facts)}))};
 }
 type ReadOptions={userAgent:string;transport?:Transport;clock?:()=>Date};
 async function readIssuerFacts(cik:string,options:ReadOptions){

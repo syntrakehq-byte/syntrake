@@ -15,6 +15,11 @@ async function main(){
   assert.ok(row.financials);assert.ok(row.financials.metrics.operatingMargin.value!==null);
   assert.ok(row.financials.metrics.freeCashFlow.value!==null);
   assert.ok(row.financials.industry);assert.equal(row.financials.quality.authority,"NONE");
+  const anchors=row.financials.historicalAssumptionAnchors;
+  assert.equal(anchors.status,"PARTIAL");if(anchors.status!=="PARTIAL")throw Error("HISTORICAL_ANCHORS_UNAVAILABLE");
+  assert.ok(anchors.annualPeriods>=2);assert.ok(anchors.revenueGrowth);assert.ok(anchors.operatingMargin);
+  assert.equal(anchors.forecastAssumptions,null);assert.equal(anchors.waccBps,null);
+  console.log("ISSUER_HISTORICAL_ANCHORS",JSON.stringify({ticker:row.ticker,periods:anchors.annualPeriods,revenueGrowth:anchors.revenueGrowth,operatingMargin:anchors.operatingMargin,forecastAssumptions:anchors.forecastAssumptions}));
   const capital=row.financials.capital;
   assert.ok(capital,"fresh original SEC capital inventory required for this live sample");
   const reconciled=row.financials.capitalReconciliation;
