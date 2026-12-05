@@ -6,8 +6,9 @@ import { normalizeNewsTextV1 } from "./textNormalization";
 const MAX_XML_BYTES = 5 * 1024 * 1024;
 const tag = (value: string, name: string): string | null => {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = value.match(new RegExp(`<(?:(?:[A-Za-z0-9_.-]+):)?${escaped}\\b[^>]*>([\\s\\S]*?)<\\/(?:(?:[A-Za-z0-9_.-]+):)?${escaped}>`, "i"));
-  return match?.[1]?.trim() || null;
+  // Match a paired element, never a self-closing extension or mismatched prefix.
+  const match = value.match(new RegExp(`<((?:[A-Za-z0-9_.-]+:)?)${escaped}(?=[\\s>])[^>]*?(?<!/)>([\\s\\S]*?)<\\/\\1${escaped}\\s*>`, "i"));
+  return match?.[2]?.trim() || null;
 };
 const attr = (value: string, name: string): string | null => {
   const match = value.match(new RegExp(`\\b${name}\\s*=\\s*(["'])(.*?)\\1`, "i"));
@@ -24,7 +25,11 @@ function itemFromFields(source: GlobalNewsRegistryEntry, providerKey: "rss" | "a
   const id = text(fields.id) || fields.link;
   const articleUrl = url(fields.link);
   const title = text(fields.title);
-  if (!id || !articleUrl || !title || !source.allowedArticleHosts.includes(new URL(articleUrl).hostname)) throw new Error("GLOBAL_NEWS_ITEM_INVALID");
+  // Preserve fail-closed validation; identify the rejected field without logging feed content.
+  if (!id) throw new Error("GLOBAL_NEWS_ITEM_INVALID_ID");
+  if (!articleUrl) throw new Error("GLOBAL_NEWS_ITEM_INVALID_URL");
+  if (!title) throw new Error("GLOBAL_NEWS_ITEM_INVALID_TITLE");
+  if (!source.allowedArticleHosts.includes(new URL(articleUrl).hostname)) throw new Error("GLOBAL_NEWS_ITEM_INVALID_HOST");
   const publishedAt = iso(text(fields.publishedAt));
   const updatedAt = iso(text(fields.updatedAt));
   if (text(fields.publishedAt) && !publishedAt || text(fields.updatedAt) && !updatedAt || publishedAt && updatedAt && Date.parse(updatedAt) < Date.parse(publishedAt)) throw new Error("GLOBAL_NEWS_DATE_INVALID");
