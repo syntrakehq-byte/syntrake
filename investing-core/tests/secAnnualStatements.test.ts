@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import type {SecIssuerCapitalInventory} from "../../market-data-core/secCapitalFacts";
 import {reconcileReportedCapital} from "../intelligence/capitalReconciliation";
+import {deriveHistoricalAssumptionAnchors} from "../intelligence/historicalAssumptionAnchors";
 import {parseSecIssuerCatalog} from "../../market-data-core/secIssuerCatalog";
 import {parseNasdaqDirectory} from "../../market-data-core/nasdaqResearchUniverse";
 import {researchNasdaqIssuerBatch} from "../intelligence/issuerResearch";
@@ -141,4 +142,24 @@ test("capital reconciliation preserves dated accounting subtotals without invent
  assert.equal(reconcileReportedCapital(conflict).reportedLongTermDebt.status,"CONFLICT");
  const stale={...inventory,facts:inventory.facts.map(f=>f.tag==="LongTermDebtCurrent"?{...f,end:"2026-06-30"}:f)};
  assert.equal(reconcileReportedCapital(stale).reportedLongTermDebt.status,"CONFLICT");
+});
+
+test("same accession comparatives provide historical anchors, never forecast defaults",()=>{
+ const x=company(),g=x.facts["us-gaap"];
+ g.RevenueFromContractWithCustomerExcludingAssessedTax=unit(fact(1000,"2025-01-01"),fact(800,"2024-01-01","2024-12-31"),fact(500,"2023-01-01","2023-12-31"));
+ g.OperatingIncomeLoss=unit(fact(200,"2025-01-01"),fact(80,"2024-01-01","2024-12-31"),fact(50,"2023-01-01","2023-12-31"));
+ const e=normalizeSecIssuerAnnualResearch(x,filings,mapping.cik,observedAt);
+ assert.equal(e.annualHistory.length,3);assert.equal(e.revisionIds.length,2);
+ const a=deriveHistoricalAssumptionAnchors(e,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(a.status,"PARTIAL");if(a.status!=="PARTIAL")return;
+ assert.equal(a.revenueGrowth?.sampleSize,2);assert.equal(a.revenueGrowth?.minBps,"2500");
+ assert.equal(a.revenueGrowth?.maxBps,"6000");assert.equal(a.revenueGrowth?.meanBps,"4250");
+ assert.equal(a.operatingMargin?.minBps,"1000");assert.equal(a.operatingMargin?.maxBps,"2000");
+ assert.equal(a.waccBps,null);assert.equal(a.forecastAssumptions,null);assert.equal(a.sectorCalibration,null);
+ assert.equal(deriveHistoricalAssumptionAnchors(e,observedAt,[]).status,"UNAVAILABLE");
+ assert.equal(deriveHistoricalAssumptionAnchors(e,"2026-12-04T20:06:00.000Z",[SEC_ANNUAL_POLICY]).status,"UNAVAILABLE");
+ const tampered={...e,annualHistory:e.annualHistory.map((h,i)=>i===1?{...h,facts:{...h.facts,revenue:"1"}}:h)};
+ assert.equal(deriveHistoricalAssumptionAnchors(tampered,observedAt,[SEC_ANNUAL_POLICY]).status,"UNAVAILABLE");
+ const gap={...e,annualHistory:[e.annualHistory[0],e.annualHistory[2]]};
+ assert.equal(deriveHistoricalAssumptionAnchors(gap,observedAt,[SEC_ANNUAL_POLICY]).status,"UNAVAILABLE");
 });
