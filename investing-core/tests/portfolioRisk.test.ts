@@ -185,3 +185,35 @@ test("meta comparison invokes existing methods and abstains from automatic selec
  const breached=comparePortfolioResearchMethods({...input,context:{...input.context,maxAnnualizedVolatilityBps:0}},settings);
  assert.equal(breached.status,"ABSTAIN");assert.deepEqual(breached.historicalRiskParetoMethods,[]);
 });
+
+test("buy-and-hold path exposes drift and drawdown hidden by daily rebalancing",()=>{
+ const a=series(0),b=series(1);
+ const withPrices=(s:ReturnType<typeof series>,peak:string)=>({...s,history:{...s.history,points:s.history.points.map((p,i)=>({...p,close:i===1?peak:"100"}))}});
+ const data={...input,series:[withPrices(a,"200"),withPrices(b,"101")],context:{...input.context,maxHistoricalDrawdownBps:2500}};
+ const r=assessConditionalPortfolioRisk(data);
+ assert.equal(r.status,"CONDITIONAL_RESEARCH");if(r.status!=="CONDITIONAL_RESEARCH")return;
+ // Independent direct sleeve-value calculation from unadjusted fixture closes.
+ // At t1: .45*2 + .45*1.01 + .10 = 1.4545, then all revert to initial prices.
+ const peak=.45*2+.45*1.01+.1;
+ const expectedDrawdown=1-1/peak;
+ const first=peak-1,second=1/peak-1;
+ const daily=[first,second,...Array(dates.length-3).fill(0)],avg=daily.reduce((s,v)=>s+v,0)/daily.length;
+ const vol=Math.sqrt(daily.reduce((s,v)=>s+(v-avg)**2,0)/(daily.length-1)*252);
+ const held=r.metrics.buyAndHold;
+ assert.ok(Math.abs(held.historicalGrossReturn)<1e-10);
+ assert.ok(Math.abs(held.maximumHistoricalDrawdown-expectedDrawdown)<1e-10);
+ assert.ok(Math.abs(held.annualizedHistoricalVolatility-vol)<1e-10);
+ assert.ok(r.metrics.maximumHistoricalDrawdown<.25);
+ assert.ok(r.metrics.robustHistoricalRisk.maximumHistoricalDrawdown>.25);
+ assert.ok(r.breaches.includes("BUY_AND_HOLD_HISTORICAL_DRAWDOWN_LIMIT"));
+ assert.ok(!r.breaches.includes("HISTORICAL_DRAWDOWN_LIMIT"));
+ assert.ok(held.weightDriftFindings.some(x=>x.code==="INSTRUMENT_WEIGHT_DRIFT"&&x.scope===instruments[0].instrumentId&&x.firstDate===dates[1]&&x.lastDate===dates[1]));
+ assert.ok(held.weightDriftFindings.some(x=>x.code==="ASSET_CLASS_WEIGHT_DRIFT"&&x.scope==="CASH"));
+ assert.ok(Math.abs(held.weightRanges[0].maxWeightBps-(.9/peak*10000))<1e-8);
+ assert.deepEqual(assessConditionalPortfolioRisk({...data,series:[...data.series].reverse()}),r);
+ const comparison=comparePortfolioResearchMethods(data,{diagonalShrinkageBps:1000,maxSweeps:100,riskParityToleranceBps:10,meanVariance:null,blackLitterman:null});
+ const baseline=comparison.candidates.find(x=>x.method==="EQUAL_WEIGHT_WITH_CASH_RESERVE");
+ assert.ok(baseline?.breaches?.includes("BUY_AND_HOLD_HISTORICAL_DRAWDOWN_LIMIT"));
+ assert.ok(!comparison.historicalRiskParetoMethods.includes("EQUAL_WEIGHT_WITH_CASH_RESERVE"));
+ assert.equal(comparison.selectedMethod,null);
+});

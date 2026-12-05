@@ -15,17 +15,21 @@ type Weights={instrumentId:string;weightBps:number}[];
 type Risk=Extract<ReturnType<typeof assessConditionalPortfolioRisk>,{status:"CONDITIONAL_RESEARCH"}>;
 type Candidate={method:string;status:"CONDITIONAL_RESEARCH"|"UNAVAILABLE";reason:string|null;weights:Weights|null;
  calculationRevisionId:string|null;riskRevisionId:string|null;annualizedHistoricalVolatility:number|null;
- maximumHistoricalDrawdown:number|null;historicalConstantWeightGrossReturn:number|null;breaches:string[]|null};
+ maximumHistoricalDrawdown:number|null;historicalConstantWeightGrossReturn:number|null;
+ robustHistoricalVolatility:number|null;robustHistoricalDrawdown:number|null;buyAndHoldGrossReturn:number|null;weightDriftFindingCount:number|null;breaches:string[]|null};
 const hash=(v:unknown)=>"sha256:"+createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const optionsSchema=z.object({diagonalShrinkageBps:z.number().int().min(100).max(10000),
  maxSweeps:z.number().int().min(1).max(100),riskParityToleranceBps:z.number().int().min(1).max(1000),
  meanVariance:z.object({riskAversionMilli:z.number().int().min(100).max(100000),forecastPolicyId:z.string().min(1).max(128)}).strict().nullable(),
  blackLitterman:z.object({riskAversionMilli:z.number().int().min(100).max(100000),tauBps:z.number().int().min(1).max(10000),viewPolicyId:z.string().min(1).max(128)}).strict().nullable()}).strict();
 const unavailable=(method:string,reason:string):Candidate=>({method,status:"UNAVAILABLE",reason,weights:null,calculationRevisionId:null,riskRevisionId:null,
- annualizedHistoricalVolatility:null,maximumHistoricalDrawdown:null,historicalConstantWeightGrossReturn:null,breaches:null});
+ annualizedHistoricalVolatility:null,maximumHistoricalDrawdown:null,historicalConstantWeightGrossReturn:null,
+ robustHistoricalVolatility:null,robustHistoricalDrawdown:null,buyAndHoldGrossReturn:null,weightDriftFindingCount:null,breaches:null});
 const fromRisk=(method:string,weights:Weights,revisionId:string,risk:Risk):Candidate=>({method,status:"CONDITIONAL_RESEARCH",reason:null,weights,
  calculationRevisionId:revisionId,riskRevisionId:risk.revisionId,annualizedHistoricalVolatility:risk.metrics.annualizedHistoricalVolatility,
- maximumHistoricalDrawdown:risk.metrics.maximumHistoricalDrawdown,historicalConstantWeightGrossReturn:risk.metrics.historicalConstantWeightGrossReturn,breaches:risk.breaches});
+ maximumHistoricalDrawdown:risk.metrics.maximumHistoricalDrawdown,historicalConstantWeightGrossReturn:risk.metrics.historicalConstantWeightGrossReturn,
+ robustHistoricalVolatility:risk.metrics.robustHistoricalRisk.annualizedHistoricalVolatility,robustHistoricalDrawdown:risk.metrics.robustHistoricalRisk.maximumHistoricalDrawdown,
+ buyAndHoldGrossReturn:risk.metrics.buyAndHold.historicalGrossReturn,weightDriftFindingCount:risk.metrics.buyAndHold.weightDriftFindings.length,breaches:risk.breaches});
 /** Compare the existing construction methods under the identical mandate,
  * universe, currency, sample and cash/class totals. The baseline method is
  * whatever the explicit policy specifies. Other baseline method is only
@@ -40,15 +44,15 @@ export function comparePortfolioResearchMethods(input:Input,options:unknown,evid
  const finish=(candidates:Candidate[],reason:string|null)=>{
   const feasible=candidates.filter(c=>c.status==="CONDITIONAL_RESEARCH"&&c.breaches?.length===0);
   const pareto=feasible.filter(a=>!feasible.some(b=>a!==b&&
-   b.annualizedHistoricalVolatility!<=a.annualizedHistoricalVolatility!&&b.maximumHistoricalDrawdown!<=a.maximumHistoricalDrawdown!&&
-   (b.annualizedHistoricalVolatility!<a.annualizedHistoricalVolatility!||b.maximumHistoricalDrawdown!<a.maximumHistoricalDrawdown!))).map(c=>c.method);
+   b.robustHistoricalVolatility!<=a.robustHistoricalVolatility!&&b.robustHistoricalDrawdown!<=a.robustHistoricalDrawdown!&&
+   (b.robustHistoricalVolatility!<a.robustHistoricalVolatility!||b.robustHistoricalDrawdown!<a.robustHistoricalDrawdown!))).map(c=>c.method);
   const result={status:feasible.length?"CONDITIONAL_COMPARISON" as const:"ABSTAIN" as const,authority:"NONE" as const,reason,
    baselinePortfolioRevisionId:baseline.status==="CONDITIONAL_RESEARCH"?baseline.revisionId:null,
    baselineRiskRevisionId:baseRisk.status==="CONDITIONAL_RESEARCH"?baseRisk.revisionId:null,
    candidates,historicalRiskParetoMethods:pareto,selectedMethod:null,selectedStrategy:null,combinedWeights:null,orders:null,executionEligibility:"UNAVAILABLE" as const,
    blockers:["OUT_OF_SAMPLE_MODEL_VALIDATION_REQUIRED","AUTHENTICATED_ACTIVE_MANDATE_REQUIRED","RECONCILED_PORTFOLIO_REQUIRED",
     "FORWARD_RISK_AND_NET_RETURN_CALIBRATION_REQUIRED","BROKER_ELIGIBILITY_COST_AND_LIQUIDITY_REQUIRED","INDEPENDENT_APPROVAL_REQUIRED"],
-   limitations:["SAME_SAMPLE_HISTORICAL_COMPARISON_ONLY","NO_RETURN_OBJECTIVE_COMPARABILITY_ACROSS_MODELS","NO_AUTOMATIC_SWITCH_OR_ENSEMBLE"]};
+   limitations:["SAME_SAMPLE_HISTORICAL_COMPARISON_ONLY","WORST_OBSERVED_RISK_ACROSS_TWO_ALLOCATION_PATHS","NO_RETURN_OBJECTIVE_COMPARABILITY_ACROSS_MODELS","NO_AUTOMATIC_SWITCH_OR_ENSEMBLE"]};
   return {...result,revisionId:hash(result)};
  };
  if(!opt.success||!pol.success||baseline.status!=="CONDITIONAL_RESEARCH"||baseRisk.status!=="CONDITIONAL_RESEARCH")

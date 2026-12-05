@@ -1,6 +1,6 @@
 import {createHash} from "node:crypto";
 import {z} from "zod";
-import {constructConditionalPortfolio} from "./portfolioConstruction";
+import {constructConditionalPortfolio,portfolioResearchPolicySchema} from "./portfolioConstruction";
 import {reconstructReviewedTotalReturn} from "../../market-data-core/totalReturnSeries";
 
 type Construction=Parameters<typeof constructConditionalPortfolio>[0];
@@ -72,6 +72,51 @@ export function assessConditionalPortfolioRisk(input:{
   value*=1+r;if(!Number.isFinite(value)||value<=0)return unavailable("PORTFOLIO_NUMERIC_RANGE");
   peak=Math.max(peak,value);drawdown=Math.max(drawdown,1-value/peak);
  }
+ // A second path holds the initial allocation without portfolio-level
+ // rebalancing. Each asset's reviewed total-return index reinvests its own
+ // gross distributions; the explicit zero-return cash sleeve stays fixed.
+ // Compare daily sampled closing values, not actual holdings or intraday risk.
+ const policy=portfolioResearchPolicySchema.safeParse(input.construction.policy);
+ if(!policy.success)return unavailable("RISK_POLICY_UNAVAILABLE");
+ const p=policy.data,cash=portfolio.cashWeightBps/10000;
+ const initialIndices=aligned.map(s=>Number(s.points[0].totalReturnIndex));
+ if(initialIndices.some(x=>!Number.isFinite(x)||x<=0))return unavailable("BUY_AND_HOLD_NUMERIC_RANGE");
+ let heldValue=1,heldPeak=1,heldDrawdown=0;
+ const heldReturns:number[]=[],weightDrift=new Map<string,{code:string;scope:string;firstDate:string;lastDate:string}>();
+ const record=(code:string,scope:string,date:string)=>{
+  const key=code+":"+scope,prev=weightDrift.get(key);
+  weightDrift.set(key,prev?{...prev,lastDate:date}:{code,scope,firstDate:date,lastDate:date});
+ };
+ const maxWeights=weights.map(w=>w*10000),minWeights=[...maxWeights];
+ for(let t=1;t<dates.length;t++){
+  const sleeves=aligned.map((s,i)=>weights[i]*Number(s.points[t].totalReturnIndex)/initialIndices[i]);
+  const next=cash+sleeves.reduce((sum,v)=>sum+v,0);
+  if(sleeves.some(v=>!Number.isFinite(v)||v<=0)||!Number.isFinite(next)||next<=0)return unavailable("BUY_AND_HOLD_NUMERIC_RANGE");
+  const daily=next/heldValue-1;
+  if(!Number.isFinite(daily)||daily<=-1)return unavailable("BUY_AND_HOLD_NUMERIC_RANGE");
+  heldReturns.push(daily);heldValue=next;heldPeak=Math.max(heldPeak,next);heldDrawdown=Math.max(heldDrawdown,1-next/heldPeak);
+  const classWeights=new Map<string,number>([["CASH",cash/next*10000]]);
+  const issuerWeights=new Map<string,number>();
+  for(let i=0;i<portfolio.weights.length;i++){
+   const row=portfolio.weights[i],weight=sleeves[i]/next*10000;
+   maxWeights[i]=Math.max(maxWeights[i],weight);minWeights[i]=Math.min(minWeights[i],weight);
+   classWeights.set(row.assetClass,(classWeights.get(row.assetClass)??0)+weight);
+   if(row.kind==="EQUITY")issuerWeights.set(row.issuerId,(issuerWeights.get(row.issuerId)??0)+weight);
+   // Numerical tolerance only: 1e-8 basis point, not a financial buffer.
+   if(weight>p.maxSingleInstrumentBps+1e-8)record("INSTRUMENT_WEIGHT_DRIFT",row.instrumentId,dates[t]);
+   if(row.kind==="ETF"&&weight>p.maxSingleFundBps+1e-8)record("FUND_WEIGHT_DRIFT",row.instrumentId,dates[t]);
+  }
+  for(const [issuer,weight] of issuerWeights)if(weight>p.maxDirectIssuerBps+1e-8)record("DIRECT_ISSUER_WEIGHT_DRIFT",issuer,dates[t]);
+  for(const l of p.classLimits){const w=classWeights.get(l.assetClass)??0;if(w<l.minBps-1e-8||w>l.maxBps+1e-8)record("ASSET_CLASS_WEIGHT_DRIFT",l.assetClass,dates[t]);}
+ }
+ const heldMean=mean(heldReturns),heldVariance=heldReturns.reduce((sum,r)=>sum+(r-heldMean)**2,0)/(n-1)*c.annualizationSessions;
+ const heldVolatility=Math.sqrt(heldVariance);
+ if(!Number.isFinite(heldVolatility)||!Number.isFinite(heldDrawdown))return unavailable("BUY_AND_HOLD_NUMERIC_RANGE");
+ const buyAndHold={method:"INITIAL_WEIGHTS_NO_PORTFOLIO_REBALANCE_GROSS_ASSET_REINVESTMENT" as const,
+  annualizedHistoricalVolatility:round(heldVolatility),maximumHistoricalDrawdown:round(heldDrawdown),historicalGrossReturn:round(heldValue-1),
+  weightRanges:portfolio.weights.map((w,i)=>({instrumentId:w.instrumentId,minWeightBps:round(minWeights[i]),maxWeightBps:round(maxWeights[i])})),
+  weightDriftFindings:[...weightDrift.values()].sort((a,b)=>a.code.localeCompare(b.code)||a.scope.localeCompare(b.scope)),
+  limitations:["ALTERNATIVE_HISTORICAL_PATH_NOT_ACTUAL_HOLDINGS","GROSS_DISTRIBUTIONS_REINVESTED_WITHIN_ASSET","CASH_ZERO_RETURN_ASSUMPTION","CLOSING_OBSERVATIONS_ONLY"]};
  const weightedStandaloneVol=weights.reduce((s,w,i)=>s+w*Math.sqrt(covariance[i][i]),0);
  const concentration=(portfolio.cashWeightBps/10000)**2+weights.reduce((s,w)=>s+w*w,0);
  const contributions=portfolio.weights.map((w,i)=>({instrumentId:w.instrumentId,listingId:w.listingId,weightBps:w.weightBps,
@@ -82,19 +127,22 @@ export function assessConditionalPortfolioRisk(input:{
  const breaches:string[]=[];
  if(volatility*10000>c.maxAnnualizedVolatilityBps)breaches.push("HISTORICAL_VOLATILITY_LIMIT");
  if(drawdown*10000>c.maxHistoricalDrawdownBps)breaches.push("HISTORICAL_DRAWDOWN_LIMIT");
+ if(heldVolatility*10000>c.maxAnnualizedVolatilityBps)breaches.push("BUY_AND_HOLD_HISTORICAL_VOLATILITY_LIMIT");
+ if(heldDrawdown*10000>c.maxHistoricalDrawdownBps)breaches.push("BUY_AND_HOLD_HISTORICAL_DRAWDOWN_LIMIT");
+ const robustHistoricalRisk={annualizedHistoricalVolatility:round(Math.max(volatility,heldVolatility)),maximumHistoricalDrawdown:round(Math.max(drawdown,heldDrawdown))};
  const metrics={annualizedHistoricalVolatility:round(volatility),annualizedHistoricalVariance:round(variance),
  maximumHistoricalDrawdown:round(drawdown),historicalConstantWeightGrossReturn:round(value-1),
  diversificationRatio:round(weightedStandaloneVol/volatility),instrumentWeightHHI:round(concentration),
  effectiveWeightCountIncludingCash:round(1/concentration),contributions,
- annualizedSampleCovariance:covariance.map(row=>row.map(round))};
- const result={status:"CONDITIONAL_RESEARCH" as const,authority:"NONE" as const,method:"ALIGNED_GROSS_TOTAL_RETURN_SAMPLE_COVARIANCE_V1" as const,
+ annualizedSampleCovariance:covariance.map(row=>row.map(round)),buyAndHold,robustHistoricalRisk};
+ const result={status:"CONDITIONAL_RESEARCH" as const,authority:"NONE" as const,method:"ALIGNED_GROSS_TOTAL_RETURN_DUAL_PATH_RISK_V2" as const,
  accountId:portfolio.accountId,mandateRevisionId:portfolio.mandateRevisionId,portfolioRevisionId:portfolio.revisionId,
  riskReviewEvidenceId:c.riskReviewEvidenceId,asOf:c.asOf,currency:portfolio.baseCurrency,
  startDate:dates[0],endDate:dates[dates.length-1],pairedReturns:n,annualizationSessions:c.annualizationSessions,
  cashWeightBps:portfolio.cashWeightBps,cashModel:c.cashModel,metrics,breaches,
  historicalLimitAssessment:breaches.length?"BREACH" as const:"NO_OBSERVED_BREACH" as const,
  expectedReturn:null,forwardRisk:null,approvedCovarianceForOptimization:null,executionEligibility:"UNAVAILABLE" as const,
- limitations:["CONDITIONAL_REVIEWED_INPUTS_NOT_AUTHENTICATED_BY_SCHEMA","HISTORICAL_GROSS_NOT_NET_RETURNS","CONSTANT_DAILY_WEIGHTS_ASSUMED",
+ limitations:["CONDITIONAL_REVIEWED_INPUTS_NOT_AUTHENTICATED_BY_SCHEMA","HISTORICAL_GROSS_NOT_NET_RETURNS","CONSTANT_WEIGHT_AND_INITIAL_WEIGHT_PATHS_ONLY","DRIFT_FINDINGS_NOT_ACTUAL_MANDATE_BREACHES",
  "SAME_CURRENCY_AND_EXACT_SESSION_ALIGNMENT_REQUIRED","CASH_ZERO_RETURN_ASSUMPTION","ETF_LOOKTHROUGH_UNVERIFIED","NO_FORWARD_RISK_CERTIFICATION","NO_EXECUTION_AUTHORITY"]};
  return {...result,revisionId:hash(result)};
 }

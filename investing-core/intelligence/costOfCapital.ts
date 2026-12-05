@@ -60,12 +60,15 @@ export function evaluateUsdCostOfCapital(input:{usMacro:readonly unknown[];compo
  if(equityMillionths<=0n)return unavailable("COST_OUTSIDE_MODEL_DOMAIN");
  const cost=rounded(equityMillionths*eq+debtMillionths*debt,(eq+debt)*1000000n);
  if(cost<100n||cost>5000n)return unavailable("COST_OUTSIDE_MODEL_DOMAIN");
+ // Preserve displayed weight identity even when both exact ratios are
+ // half-way between basis points. WACC itself uses unrounded weights.
+ const equityWeight=rounded(eq*10000n,eq+debt),debtWeight=10000n-equityWeight;
  return {status:"AVAILABLE" as const,authority:"NONE" as const,scope:"CONDITIONAL_COST_OF_CAPITAL_RESEARCH" as const,
    method:"USD_CAPM_MARKET_WEIGHT_WACC_V1" as const,issuerId:c.issuerId,instrumentId:c.instrumentId,asOf:c.asOf,currency:"USD" as const,
    riskFreeProxy:{method:"US_TREASURY_10Y_PAR_YIELD",basisPoints:rounded(rfMillionths,1000000n).toString(),period:treasury.period,revisionId:treasury.revisionId},
    equityCostBps:rounded(equityMillionths,1000000n).toString(),
    afterTaxDebtCostBps:debt>0n?rounded(debtMillionths,1000000n).toString():null,
-   equityWeightBps:rounded(eq*10000n,eq+debt).toString(),debtWeightBps:rounded(debt*10000n,eq+debt).toString(),
+   equityWeightBps:equityWeight.toString(),debtWeightBps:debtWeight.toString(),
    waccBps:Number(cost),baseRevisionId:c.baseRevisionId,componentRevisionId:e.revisionId,
    calculationRevisionId:"sha256:"+createHash("sha256").update(JSON.stringify([c.issuerId,c.instrumentId,c.asOf,e.revisionId,treasury.revisionId,v])).digest("hex"),
    inputs:v,limitations:["TREASURY_PAR_YIELD_PROXY","REVIEWED_INPUTS_NOT_EMPIRICALLY_CALIBRATED","USD_ONLY","NO_AUTOMATIC_DCF_AUTHORITY"]};

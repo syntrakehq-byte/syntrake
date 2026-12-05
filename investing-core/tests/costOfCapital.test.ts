@@ -39,3 +39,11 @@ test("explicit reviewed zero debt supports equity-only capital without inventing
  const r=evaluateUsdCostOfCapital({usMacro:macro,context,components:{...components,value:{...value,debtCost:null,tax:null,capital:{...value.capital,debtMarketValue:"0"}}}});
  assert.equal(r.status,"AVAILABLE");if(r.status==="AVAILABLE"){assert.equal(r.waccBps,1000);assert.equal(r.afterTaxDebtCostBps,null);}
 });
+
+test("displayed WACC capital weights sum to 10000 even at exact half-basis-point ties",()=>{
+ const r=evaluateUsdCostOfCapital({usMacro:macro,context,components:{...components,value:{...value,capital:{...value.capital,equityMarketValue:"10001",debtMarketValue:"9999"}}}});
+ assert.equal(r.status,"AVAILABLE");if(r.status!=="AVAILABLE")return;
+ assert.equal(r.equityWeightBps,"5001");assert.equal(r.debtWeightBps,"4999");
+ assert.equal(Number(r.equityWeightBps)+Number(r.debtWeightBps),10000);
+ assert.equal(r.waccBps,725);
+});
