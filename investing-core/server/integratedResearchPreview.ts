@@ -54,34 +54,43 @@ export function bindObservationForResearch(snapshot:UnverifiedImportReadback,rec
 }
 type BoundObservation=NonNullable<ReturnType<typeof bindObservationForResearch>>;
 const RIGHTS=[SEC_ANNUAL_POLICY,OPENFIGI_POLICY,ECB_POLICY,EUROSTAT_POLICY,BLS_MACRO_POLICY,TREASURY_MACRO_POLICY,SPF_POLICY] as const;
-/** Single bounded fixed public sample, no arbitrary symbol requests or private
- * input sent to sources, no persistence, no raw provider response redistribution.
+const cursorSchema=z.object({afterTicker:z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/),secHash:z.string().regex(/^[a-f0-9]{64}$/),nasdaqHash:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
+export const publicResearchSelectionSchema=z.discriminatedUnion("mode",[z.object({mode:z.literal("SAMPLE")}).strict(),z.object({mode:z.literal("DISCOVERY"),cursor:cursorSchema.optional()}).strict()]);
+export type PublicResearchSelection=z.infer<typeof publicResearchSelectionSchema>;
+/** Bounded public research batch, no private holdings or arbitrary symbol
+ * requests sent to sources, no persistence, no raw provider response redistribution.
+ * The sample mode is retained for exact-SHA live diagnostics. Discovery uses
+ * the existing screened universe, never an investment ranking.
  * The rights listed are the existing research-only adapters' policies. This
  * function is invoked only on the exact approved isolated Preview, not public
  * production. A shared deadline preserves partial results on provider failure. */
-export async function readIntegratedPublicResearch(core?:Parameters<typeof readPublicSampleMarketQuote>[2],historyProbe?:Parameters<typeof probePublicHistoryCoverage>[2]){
+export async function readIntegratedPublicResearch(core?:Parameters<typeof readPublicSampleMarketQuote>[2],historyProbe?:Parameters<typeof probePublicHistoryCoverage>[2],selection:PublicResearchSelection={mode:"SAMPLE"}){
+ const requested=publicResearchSelectionSchema.parse(selection);
+ let issuerFailure:"SNAPSHOT_CHANGED"|"UNAVAILABLE"|null=null;
  const deadline=AbortSignal.timeout(45000);
  const transport:typeof fetch=(url,init)=>fetch(url,{...init,signal:init?.signal?AbortSignal.any([deadline,init.signal]):deadline});
  const issuer=async()=>{
   const userAgent="SYNTRAKE Registry Research security@syntrake.com";
   const [sec,directory]=await Promise.all([readSecIssuerCatalog({userAgent,transport}),readNasdaqDirectory({transport})]);
-  return researchNasdaqIssuerBatch(sec,directory,{tickers:["AAPL","MSFT"],researchIsinHints:PUBLIC_IDENTITY_TEST_HINTS,asOf:new Date().toISOString(),userAgent,approvedRightsPolicyIds:RIGHTS,transport});
+  return researchNasdaqIssuerBatch(sec,directory,{...(requested.mode==="SAMPLE"?{tickers:["AAPL","MSFT"],researchIsinHints:PUBLIC_IDENTITY_TEST_HINTS}:requested.cursor?{afterTicker:requested.cursor.afterTicker,expectedSnapshot:{secHash:requested.cursor.secHash,nasdaqHash:requested.cursor.nasdaqHash}}:{}),asOf:new Date().toISOString(),userAgent,approvedRightsPolicyIds:RIGHTS,transport});
  };
  const [issuers,euro,us,spf,erp]=await Promise.all([
-  issuer().catch(()=>null),readEuroAreaMacro({approvedRightsPolicyIds:RIGHTS,transport}).catch(()=>null),
+  issuer().catch(e=>{issuerFailure=e instanceof Error&&e.message==="ISSUER_RESEARCH_SNAPSHOT_CHANGED"?"SNAPSHOT_CHANGED":"UNAVAILABLE";return null;}),readEuroAreaMacro({approvedRightsPolicyIds:RIGHTS,transport}).catch(()=>null),
   readUsMacroEvidence({approvedRightsPolicyIds:RIGHTS,transport}).catch(()=>null),
   readSpfLongHorizon({approvedRightsPolicyIds:RIGHTS,transport}),
   readPublishedImpliedErp({approvedRightsPolicyIds:[IMPLIED_ERP_RESEARCH_POLICY],transport})
  ]);
  const sampleQuotes:Record<string,Awaited<ReturnType<typeof readPublicSampleMarketQuote>>>={};
- if(core&&issuers)for(const r of issuers.rows){sampleQuotes[r.ticker]=await readPublicSampleMarketQuote(r.identityCorroboration,r.identityEvidence.secName,core);}
+ if(requested.mode==="SAMPLE"&&core&&issuers)for(const r of issuers.rows){sampleQuotes[r.ticker]=await readPublicSampleMarketQuote(r.identityCorroboration,r.identityEvidence.secName,core);}
  const historyDiagnostics:Record<string,Awaited<ReturnType<typeof probePublicHistoryCoverage>>>={};
- if(historyProbe&&issuers)for(const r of issuers.rows){historyDiagnostics[r.ticker]=await probePublicHistoryCoverage(r.identityCorroboration,r.identityEvidence.secName,historyProbe,{approvedRightsPolicyIds:[ISSUER_ACTION_RESEARCH_POLICY],transport});}
+ if(requested.mode==="SAMPLE"&&historyProbe&&issuers)for(const r of issuers.rows){historyDiagnostics[r.ticker]=await probePublicHistoryCoverage(r.identityCorroboration,r.identityEvidence.secName,historyProbe,{approvedRightsPolicyIds:[ISSUER_ACTION_RESEARCH_POLICY],transport});}
  const completedAt=new Date().toISOString();
  const ea=euro?describeEuroAreaMacro(euro.evidence,completedAt,RIGHTS):null;
  const usa=us?describeUsMacro(us.evidence,completedAt,RIGHTS):null;
  const readiness=issuers?describePublicResearchReadiness(issuers.opportunities):null;
- return {scope:"FIXED_PUBLIC_SAMPLE_NOT_PORTFOLIO_HOLDINGS" as const,completedAt,
+ return {scope:requested.mode==="SAMPLE"?"FIXED_PUBLIC_SAMPLE_NOT_PORTFOLIO_HOLDINGS" as const:"BOUNDED_PUBLIC_DISCOVERY_NOT_PORTFOLIO_HOLDINGS" as const,completedAt,
+  discovery:{mode:requested.mode,status:issuers?(issuers.rows.length?"AVAILABLE" as const:"END_OF_UNIVERSE" as const):issuerFailure??"UNAVAILABLE" as const,
+   universeCount:issuers?.universeCount??null,nextCursor:requested.mode==="DISCOVERY"&&issuers?.nextCursor?{afterTicker:issuers.nextCursor,secHash:issuers.secHash,nasdaqHash:issuers.nasdaqHash}:null},
   issuers:issuers?.rows.map(r=>({ticker:r.ticker,status:r.status,periodEnd:r.financials?.periodEnd??null,
    sourceUri:r.financials?.sourceUri??null,observedAt:r.financials?.observedAt??null,
    revisions:r.financials?.revisionIds??[],operatingMargin:r.financials?.metrics.operatingMargin.value??null,
@@ -97,7 +106,7 @@ export async function readIntegratedPublicResearch(core?:Parameters<typeof readP
   macro:{euroArea:ea,us:usa,longHorizon:describeLongHorizonValuationContext(spf,us?.evidence??[],completedAt,RIGHTS)},meta:readiness?{status:readiness.status,revisionId:readiness.revisionId,
    methods:readiness.portfolioMethods.map(m=>({method:m.method,runtimeEligibility:m.runtimeEligibility})),
    blockers:readiness.blockers}:null,
-  sourceStatus:{issuer:issuers?issuers.rows.every(r=>r.financials!==null)?"AVAILABLE":"PARTIAL":"UNAVAILABLE",
+  sourceStatus:{issuer:issuers?issuers.rows.length===0?"END_OF_UNIVERSE":issuers.rows.every(r=>r.financials!==null)?"AVAILABLE":"PARTIAL":issuerFailure??"UNAVAILABLE",
    euroArea:ea?.status??"UNAVAILABLE",us:usa?.status??"UNAVAILABLE"}};
 }
 export function composeIntegratedResearchReview(observation:BoundObservation,research:Awaited<ReturnType<typeof readIntegratedPublicResearch>>){

@@ -7,7 +7,7 @@ import {isPortfolioObservationReady,makeImportPool} from "@/investing-core/serve
 import {assertPreviewImportCatalogReady} from "@/investing-core/server/verifyPreviewImportCatalog";
 import {readOwnPortfolioImport,PortfolioImportReadBlocked} from "@/investing-core/server/readOwnPortfolioImport";
 import {observationReceipt} from "@/investing-core/server/observationReceipt";
-import {bindObservationForResearch,readIntegratedPublicResearch,composeIntegratedResearchReview} from "@/investing-core/server/integratedResearchPreview";
+import {bindObservationForResearch,readIntegratedPublicResearch,composeIntegratedResearchReview,publicResearchSelectionSchema} from "@/investing-core/server/integratedResearchPreview";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 export const maxDuration=60;
@@ -18,8 +18,13 @@ export async function POST(request:Request){
  if(!isPortfolioObservationReady(env)||env.VERCEL_GIT_COMMIT_REF!=="candidate/investing-r2-ic1-observation")return reply(404,{error:"NOT_FOUND"});
  const url=new URL(request.url);
  if(request.headers.get("origin")!==url.origin)return reply(403,{error:"ORIGIN_INVALID"});
- const ids=z.object({portfolioId:z.uuid(),snapshotId:z.uuid(),observationId:z.uuid()}).strict().safeParse(Object.fromEntries(url.searchParams));
- if(!ids.success||[...url.searchParams].length!==3)return reply(400,{error:"INVALID_INPUT"});
+ const fields=Object.fromEntries(url.searchParams);
+ if([...url.searchParams].length!==Object.keys(fields).length)return reply(400,{error:"INVALID_INPUT"});
+ const {mode,afterTicker,secHash,nasdaqHash,...identity}=fields;
+ const ids=z.object({portfolioId:z.uuid(),snapshotId:z.uuid(),observationId:z.uuid()}).strict().safeParse(identity);
+ const hasCursor=[afterTicker,secHash,nasdaqHash].some(v=>v!==undefined);
+ const selection=publicResearchSelectionSchema.safeParse({mode:mode??"SAMPLE",...(hasCursor?{cursor:{afterTicker,secHash,nasdaqHash}}:{})});
+ if(!ids.success||!selection.success)return reply(400,{error:"INVALID_INPUT"});
  let pool:Pool|undefined;
  try{
   const actor=await auth();
@@ -31,7 +36,7 @@ export async function POST(request:Request){
   const bound=bindObservationForResearch(snapshot,receipt,ids.data.observationId,env.VERCEL_GIT_COMMIT_SHA!,new Date().toISOString());
   if(!bound)return reply(409,{error:"FRESH_OBSERVATION_REQUIRED"});
   await pool.end();pool=undefined;
-  const research=await readIntegratedPublicResearch(isPersonalMarketReady(env)?getDynamicMarketCore():undefined);
+  const research=await readIntegratedPublicResearch(selection.data.mode==="SAMPLE"&&isPersonalMarketReady(env)?getDynamicMarketCore():undefined,undefined,selection.data);
   return reply(200,composeIntegratedResearchReview(bound,research));
  }catch(e){
   if(e instanceof PortfolioImportReadBlocked&&["NOT_AUTHORIZED","NOT_FOUND"].includes(e.code))return reply(404,{error:"NOT_FOUND"});

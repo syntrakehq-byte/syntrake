@@ -20,7 +20,7 @@ test("bind only a recent exact-SHA immutable owner-scoped observation; no amount
  assert.equal(bindObservationForResearch(snapshot,receipt,uuid(4),sha,at),null);
  assert.equal(bindObservationForResearch({...snapshot,portfolioId:uuid(4)},receipt,observationId,sha,at),null);
  assert.equal(bindObservationForResearch(snapshot,{...receipt,coverage:{...coverage,nav:"123"}},observationId,sha,at),null);
- const r=composeIntegratedResearchReview(b,{scope:"FIXED_PUBLIC_SAMPLE_NOT_PORTFOLIO_HOLDINGS",completedAt:at,issuers:null,researchQueue:null,
+ const r=composeIntegratedResearchReview(b,{scope:"FIXED_PUBLIC_SAMPLE_NOT_PORTFOLIO_HOLDINGS",completedAt:at,issuers:null,researchQueue:null,discovery:{mode:"SAMPLE",status:"UNAVAILABLE",universeCount:null,nextCursor:null},
  costOfCapitalEvidence:{status:"UNAVAILABLE",authority:"NONE",impliedErpEvidence:null,reviewedIssuerBeta:null,reviewedMarginalDebtCost:null,reviewedTaxShield:null,reviewedMarketCapitalWeights:null,waccBps:null,companyCostOfEquityBps:null,blockers:[]},
  macro:{euroArea:null,us:null,longHorizon:{status:"UNAVAILABLE",authority:"NONE",waccBps:null,equityRiskPremiumBps:null,terminalGrowthBps:null,companyGrowthBps:null}},meta:null,sourceStatus:{issuer:"UNAVAILABLE",euroArea:"UNAVAILABLE",us:"UNAVAILABLE"}});
  assert.equal(r.portfolioRisk,null);assert.equal(r.valuation,null);assert.equal(r.orders,null);assert.equal(r.executionEligibility,"UNAVAILABLE");
@@ -43,4 +43,26 @@ test("public quote diagnostic requires exact current corroboration and market li
  assert.equal(result.status,"INDICATIVE_RESEARCH_QUOTE");assert.equal(result.canonicalInstrumentId,null);assert.equal(result.authority,"NONE");assert.equal(result.quote?.price,"100");
  assert.equal(quoteCalls,1);
  assert.equal((await readPublicSampleMarketQuote(e,"Apple Inc",{...core,readInstrument:async()=>({...quote,marketDate:"2026-12-05"})},clock)).status,"UNAVAILABLE");
+});
+
+import {publicResearchSelectionSchema} from "../server/integratedResearchPreview";
+import {researchNasdaqIssuerBatch} from "../intelligence/issuerResearch";
+import {parseSecIssuerCatalog} from "../../market-data-core/secIssuerCatalog";
+import {parseNasdaqDirectory} from "../../market-data-core/nasdaqResearchUniverse";
+import {SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
+import {OPENFIGI_POLICY} from "../../market-data-core/openFigiEvidence";
+test("discovery cursor is bounded and tied to both official source snapshots",async()=>{
+ const sec=parseSecIssuerCatalog(JSON.stringify({fields:["cik","name","ticker","exchange"],data:[[1,"Acme Inc","AAA","Nasdaq"],[2,"B Corp","BBB","Nasdaq"],[3,"C Corp","CCC","Nasdaq"],[4,"Dual Corp","DDD","Nasdaq"],[4,"Dual Corp","DDE","Nasdaq"]]}),at);
+ const directory=parseNasdaqDirectory(["Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares","AAA|Acme Inc - Common Stock|Q|N|N|100|N|N","BBB|B Corp - Common Stock|Q|N|N|100|N|N","CCC|C Corp - Common Stock|Q|N|N|100|N|N","DDD|Dual Corp - Common Stock|Q|N|N|100|N|N","DDE|Dual Corp - Common Stock|Q|N|N|100|N|N","File Creation Time: 1204202617:03|||||||"].join("\n"),at);
+ let calls=0;
+ const options={asOf:at,userAgent:"SYNTRAKE Test test@example.com",approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],clock:()=>new Date(at),transport:async(_url:RequestInfo|URL,init?:RequestInit)=>{calls++;return Response.json(JSON.parse(String(init?.body)).map(()=>({warning:"No identifier found."})));}};
+ const first=await researchNasdaqIssuerBatch(sec,directory,options);
+ assert.deepEqual(first.rows.map(x=>x.ticker),["AAA","BBB"]);assert.equal(first.universeCount,3);assert.equal(first.nextCursor,"BBB");
+ const cursor={afterTicker:"BBB",secHash:first.secHash,nasdaqHash:first.nasdaqHash};
+ assert.ok(publicResearchSelectionSchema.safeParse({mode:"DISCOVERY",cursor}).success);
+ const second=await researchNasdaqIssuerBatch(sec,directory,{...options,afterTicker:cursor.afterTicker,expectedSnapshot:{secHash:cursor.secHash,nasdaqHash:cursor.nasdaqHash}});
+ assert.deepEqual(second.rows.map(x=>x.ticker),["CCC"]);assert.equal(second.nextCursor,null);assert.equal(calls,2);
+ assert.equal(second.opportunities.eligibleCount,0);
+ await assert.rejects(researchNasdaqIssuerBatch(sec,directory,{...options,afterTicker:"BBB",expectedSnapshot:{secHash:"0".repeat(64),nasdaqHash:cursor.nasdaqHash}}),/ISSUER_RESEARCH_SNAPSHOT_CHANGED/);assert.equal(calls,2);
+ for(const bad of [{mode:"SAMPLE",cursor},{mode:"DISCOVERY",cursor:{afterTicker:"BBB"}},{mode:"DISCOVERY",cursor:{...cursor,afterTicker:"../../"}},{mode:"DISCOVERY",tickers:["PRIVATE"]}])assert.equal(publicResearchSelectionSchema.safeParse(bad).success,false);
 });

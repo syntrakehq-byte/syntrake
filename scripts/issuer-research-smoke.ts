@@ -67,5 +67,9 @@ async function main(){
  assert.equal(r.comparison?.status,"NOT_COMPARABLE");assert.equal(r.comparison?.reason,"DIFFERENT_SEC_SIC");
  console.log("ISSUER_QUALITY_COMPARISON",JSON.stringify(r.comparison));
  console.log("ISSUER_RESEARCH_LIVE_PASS",{count:r.rows.length,eligible:0});
+ const discovery=await researchNasdaqIssuerBatch(sec,directory,{asOf:new Date().toISOString(),approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],userAgent});
+ assert.ok(discovery.universeCount>2);assert.equal(discovery.rows.length,2);assert.ok(discovery.nextCursor);assert.equal(discovery.opportunities.eligibleCount,0);
+ assert.ok(discovery.rows.some(x=>x.ticker!=="AAPL"&&x.ticker!=="MSFT"));
+ console.log("GENERIC_DISCOVERY_LIVE_RECEIPT",JSON.stringify({universeCount:discovery.universeCount,rows:discovery.rows.map(x=>({ticker:x.ticker,status:x.status,thesis:x.financials?.thesis?.status??null})),nextCursor:discovery.nextCursor,eligibleCount:discovery.opportunities.eligibleCount}));
 }
 main().catch(e=>{console.error("ISSUER_RESEARCH_LIVE_FAILED",e instanceof Error?e.message:"UNKNOWN");process.exitCode=1;});

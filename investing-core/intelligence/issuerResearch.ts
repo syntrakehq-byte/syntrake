@@ -28,20 +28,28 @@ function classify(metrics:Metrics){
  * Deliberately separate current issuer research from canonical instrument eligibility. */
 export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:NasdaqDirectory,options:{
  asOf:string;afterTicker?:string;limit?:number;tickers?:readonly string[];researchIsinHints?:Readonly<Record<string,string>>;
+ expectedSnapshot?:{secHash:string;nasdaqHash:string};
  approvedRightsPolicyIds:readonly string[];userAgent:string;transport?:typeof fetch;clock?:()=>Date;
 }){
  const screen=screenNasdaqResearchUniverse(sec,directory,options.asOf);
+ if(options.expectedSnapshot&&(options.expectedSnapshot.secHash!==screen.secHash||options.expectedSnapshot.nasdaqHash!==screen.nasdaqHash))throw Error("ISSUER_RESEARCH_SNAPSHOT_CHANGED");
  const limit=z.number().int().min(1).max(2).parse(options.limit??2);
  if(!options.approvedRightsPolicyIds.includes(SEC_ANNUAL_POLICY)||!options.approvedRightsPolicyIds.includes("openfigi-public-symbology-v1"))
    throw Error("ISSUER_RESEARCH_RIGHTS_UNAPPROVED");
  const after=options.afterTicker===undefined?"":token.parse(options.afterTicker);
  const explicit=options.tickers===undefined?null:z.array(token).min(1).max(2).parse(options.tickers);
  if(explicit&&(options.afterTicker!==undefined||new Set(explicit).size!==explicit.length||explicit.length>limit))throw Error("ISSUER_RESEARCH_SELECTION_INVALID");
- const remaining=screen.candidates.filter(x=>explicit?explicit.includes(x.ticker):x.ticker>after);
+ // Issuer analysis must not double count multiple securities of the same issuer.
+ // Ambiguous multi-listing issuers remain excluded from automatic discovery;
+ // explicit sample research retains the original narrower selection contract.
+ const counts=new Map<string,number>();
+ for(const row of screen.candidates)counts.set(row.cik,(counts.get(row.cik)??0)+1);
+ const universe=screen.candidates.filter(x=>explicit||counts.get(x.cik)===1);
+ const remaining=universe.filter(x=>explicit?explicit.includes(x.ticker):x.ticker>after);
  if(explicit&&remaining.length!==explicit.length)throw Error("ISSUER_RESEARCH_CANDIDATE_UNAVAILABLE");
  const batch=remaining.slice(0,limit);
  const shared={...(options.transport?{transport:options.transport}:{}),...(options.clock?{clock:options.clock}:{})};
- if(!batch.length)return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows:[],researchQueue:prioritizeIssuerResearch([],options.asOf,{secHash:screen.secHash,nasdaqHash:screen.nasdaqHash}),comparison:null,nextCursor:null,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash,opportunities:summarizeOpportunityDiscovery([],options.asOf,{secHash:screen.secHash,nasdaqHash:screen.nasdaqHash})};
+ if(!batch.length)return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows:[],researchQueue:prioritizeIssuerResearch([],options.asOf,{secHash:screen.secHash,nasdaqHash:screen.nasdaqHash}),comparison:null,nextCursor:null,universeCount:universe.length,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash,opportunities:summarizeOpportunityDiscovery([],options.asOf,{secHash:screen.secHash,nasdaqHash:screen.nasdaqHash})};
  const hints=options.researchIsinHints??{};
  if(Object.keys(hints).some(k=>!batch.some(x=>x.ticker===k)||!validIsin(hints[k])))throw Error("ISSUER_ISIN_HINT_INVALID");
  const primary=batch.map(x=>({ticker:x.ticker,mic:x.mic,currency:"USD" as const}));
@@ -76,5 +84,5 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
  }
  const completedAt=(options.clock??(()=>new Date()))().toISOString();
  return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows,researchQueue:prioritizeIssuerResearch(rows,completedAt,{secHash:screen.secHash,nasdaqHash:screen.nasdaqHash}),opportunities:summarizeOpportunityDiscovery(rows,completedAt,{secHash:screen.secHash,nasdaqHash:screen.nasdaqHash}),comparison:profiles.length===2?compareFinancialQuality(profiles[0],profiles[1],completedAt):null,
-  nextCursor:!explicit&&remaining.length>batch.length?batch.at(-1)!.ticker:null,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash};
+  nextCursor:!explicit&&remaining.length>batch.length?batch.at(-1)!.ticker:null,universeCount:universe.length,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash};
 }
