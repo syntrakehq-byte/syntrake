@@ -1,0 +1,54 @@
+"use client";
+import {useState} from "react";
+import {z} from "zod";
+import type {SiteLang} from "@/lib/i18n/siteLanguage";
+const t={
+ pt:{run:"Executar investigação real",running:"A consultar fontes…",title:"Investigação em direto — amostra pública, não posições do portfólio",error:"Investigação indisponível. Cria uma nova observação e tenta novamente.",blocked:"Valorização, risco e alocação bloqueados: faltam dados canónicos e reconciliados.",operating:"Margem operacional",growth:"Crescimento das receitas",macro:"Macroeconomia",missing:"Indisponível",news:"Factos no recibo",done:"Resultado parcial — sem ordens",refresh:"Nova observação"},
+ en:{run:"Run live research",running:"Reading sources…",title:"Live research — public sample, not portfolio holdings",error:"Research unavailable. Create a fresh observation and retry.",blocked:"Valuation, risk and allocation blocked: canonical and reconciled evidence missing.",operating:"Operating margin",growth:"Revenue growth",macro:"Macro data",missing:"Unavailable",news:"Facts in receipt",done:"Partial result — no orders",refresh:"New observation"},
+ fr:{run:"Lancer la recherche réelle",running:"Consultation des sources…",title:"Recherche en direct — échantillon public, pas les positions du portefeuille",error:"Recherche indisponible. Créez une nouvelle observation puis réessayez.",blocked:"Valorisation, risque et allocation bloqués : données canoniques et réconciliées manquantes.",operating:"Marge opérationnelle",growth:"Croissance du chiffre d'affaires",macro:"Macroéconomie",missing:"Indisponible",news:"Faits dans le reçu",done:"Résultat partiel — aucun ordre",refresh:"Nouvelle observation"},
+};
+const decimal=z.string().regex(/^-?\d+(?:\.\d+)?$/);
+const schema=z.object({scope:z.literal("OWNED_DECLARATION_AND_SEPARATE_PUBLIC_RESEARCH"),status:z.literal("PARTIAL_RESEARCH_ONLY"),
+ authority:z.literal("NONE"),revisionId:z.string(),executionEligibility:z.literal("UNAVAILABLE"),valuation:z.null(),portfolioRisk:z.null(),allocation:z.null(),orders:z.null(),
+ observation:z.object({portfolioId:z.uuid(),snapshotId:z.uuid(),observationId:z.uuid(),cutoff:z.iso.datetime(),news:z.object({factCount:z.number().int().nullable()})}),
+ research:z.object({completedAt:z.iso.datetime(),scope:z.literal("FIXED_PUBLIC_SAMPLE_NOT_PORTFOLIO_HOLDINGS"),
+ issuers:z.array(z.object({ticker:z.enum(["AAPL","MSFT"]),status:z.string(),periodEnd:z.string().nullable(),operatingMargin:decimal.nullable(),revenueGrowth:decimal.nullable(),sourceUri:z.string().nullable()})).nullable(),
+ macro:z.object({euroArea:z.object({inflationYoY:z.object({value:z.number(),period:z.string(),providerFlag:z.string().nullable()}).nullable(),ecbDepositRate:z.object({value:z.number(),period:z.string()}).nullable()}).nullable(),
+ us:z.object({unemployment:z.object({value:decimal,period:z.string()}).nullable(),treasury10Year:z.object({value:decimal,period:z.string()}).nullable()}).nullable()}),
+ sourceStatus:z.object({issuer:z.string(),euroArea:z.string(),us:z.string()}),meta:z.object({status:z.literal("ABSTAIN"),methods:z.array(z.object({method:z.string(),runtimeEligibility:z.literal("UNAVAILABLE")}))}).nullable()}),
+ blockers:z.array(z.string())});
+export default function IntegratedResearchReview({lang,portfolioId,snapshotId,observationId,onRefresh}:{lang:SiteLang;portfolioId:string;snapshotId:string;observationId:string;onRefresh:()=>void}){
+ const c=t[lang], [data,setData]=useState<z.infer<typeof schema>|null>(null),[pending,setPending]=useState(false),[error,setError]=useState(false);
+ const percent=(v:string|null)=>v===null?c.missing:(100*Number(v)).toLocaleString(lang,{maximumFractionDigits:2})+"%";
+ async function run(){
+  setPending(true);setError(false);setData(null);
+  try{
+   const q=new URLSearchParams({portfolioId,snapshotId,observationId});
+   const r=await fetch("/api/investing/portfolio/research?"+q,{method:"POST",cache:"no-store",credentials:"same-origin",redirect:"error"});
+   if(!r.ok)throw Error("UNAVAILABLE");const result=schema.parse(await r.json());
+   if(result.observation.portfolioId!==portfolioId||result.observation.snapshotId!==snapshotId||result.observation.observationId!==observationId)throw Error("MISMATCH");
+   setData(result);
+  }catch{setError(true);}finally{setPending(false);}
+ }
+ return <section className="mt-5 space-y-3 rounded-xl border border-slate-600 p-4">
+  <button type="button" disabled={pending||!!data} className="text-sky-300 underline disabled:opacity-50" onClick={()=>void run()}>{pending?c.running:c.run}</button>
+  <button type="button" disabled={pending} className="ml-4 text-sky-300 underline" onClick={onRefresh}>{c.refresh}</button>
+  {error&&<p role="alert">{c.error}</p>}
+  {data&&<div role="status" className="space-y-3">
+   <h3 className="font-semibold">{c.title}</h3>
+   <p>{new Date(data.research.completedAt).toLocaleString(lang)} · {c.done}</p>
+   <p>{c.news}: {data.observation.news.factCount??c.missing}</p>
+   {data.research.issuers?.map(r=><div key={r.ticker} className="rounded border border-slate-600 p-3">
+    <strong>{r.ticker}</strong> · {r.periodEnd??c.missing}<p>{c.operating}: {percent(r.operatingMargin)}</p><p>{c.growth}: {percent(r.revenueGrowth)}</p>
+    {r.sourceUri?.startsWith("https://www.sec.gov/Archives/")&&<a href={r.sourceUri} target="_blank" rel="noreferrer" className="text-sky-300 underline">SEC</a>}
+   </div>)??<p>{c.missing}</p>}
+   <h4 className="font-semibold">{c.macro}</h4>
+   <p>HICP EA: {data.research.macro.euroArea?.inflationYoY?data.research.macro.euroArea.inflationYoY.value+"% · "+data.research.macro.euroArea.inflationYoY.period+" · "+(data.research.macro.euroArea.inflationYoY.providerFlag??"—"):c.missing}</p>
+   <p>ECB: {data.research.macro.euroArea?.ecbDepositRate?data.research.macro.euroArea.ecbDepositRate.value+"% · "+data.research.macro.euroArea.ecbDepositRate.period:c.missing}</p>
+   <p>US Treasury 10Y: {data.research.macro.us?.treasury10Year?data.research.macro.us.treasury10Year.value+"% · "+data.research.macro.us.treasury10Year.period:c.missing}</p>
+   <p>{data.research.meta?.status??c.missing} · {data.research.meta?.methods.length??c.missing} methods</p>
+   <p className="text-amber-200">{c.blocked}</p>
+   <details><summary>Evidence / blockers</summary><p className="break-all text-xs">{data.revisionId}</p><ul className="text-xs">{data.blockers.map(b=><li key={b}>{b}</li>)}</ul></details>
+  </div>}
+ </section>;
+}
