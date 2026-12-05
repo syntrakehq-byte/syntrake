@@ -4,6 +4,7 @@ import { annualFactsSchema, statementSchema, type AnnualFacts, type AnnualStatem
 import { validateEnvelope, type DataEnvelope } from "./contracts";
 import { collectCapitalFacts, collectIssuerCapitalFacts, type SecCapitalInventory, type SecIssuerCapitalInventory } from "./secCapitalFacts";
 import {collectSecDistributionEvidence} from "./secDistributionEvidence";
+import {collectSecDebtFinancingFacts} from "./secDebtFinancingFacts";
 import {OPERATING_FACT_TAGS,operatingFactsSchema,operatingFactsRevision,type OperatingFacts} from "./secOperatingFacts";
 
 export const SEC_ANNUAL_POLICY = "sec-public-filing-facts-current-read-v1";
@@ -156,6 +157,7 @@ export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submission
         workingCapital:{accountsReceivable:exact(OPERATING_FACT_TAGS.accountsReceivable,true,true),inventory:exact(OPERATING_FACT_TAGS.inventory,true,true),accountsPayable:exact(OPERATING_FACT_TAGS.accountsPayable,true,true)}});
       return {facts,revisionId:operatingFactsRevision(cik,e.filing.accn,facts)};
     }),
+    debtFinancing:collectSecDebtFinancingFacts(e.root,cik,e.filing,e.history,observedAt),
     distributions:collectSecDistributionEvidence(e.root,cik,e.filing,e.history,observedAt)};
 }
 type ReadOptions={userAgent:string;transport?:Transport;clock?:()=>Date};
