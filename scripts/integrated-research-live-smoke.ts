@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import {readIntegratedPublicResearch} from "../investing-core/server/integratedResearchPreview";
+async function main(){
+ const r=await readIntegratedPublicResearch();
+ assert.equal(r.scope,"FIXED_PUBLIC_SAMPLE_NOT_PORTFOLIO_HOLDINGS");
+ assert.equal(r.issuers?.length,2);assert.ok(r.issuers?.every(x=>x.operatingMargin!==null&&x.revenueGrowth!==null&&x.revisions.length>0));
+ assert.ok(r.macro.euroArea?.inflationYoY);assert.ok(r.macro.us?.treasury10Year);
+ assert.equal(r.meta?.status,"ABSTAIN");assert.equal(r.meta?.methods.length,7);
+ console.log("INTEGRATED_PUBLIC_RESEARCH_LIVE_PASS",JSON.stringify({completedAt:r.completedAt,issuers:r.issuers?.map(i=>({ticker:i.ticker,periodEnd:i.periodEnd,observedAt:i.observedAt,sourceUri:i.sourceUri})),sourceStatus:r.sourceStatus,meta:r.meta?.status}));
+}
+main().catch(()=>{console.error("INTEGRATED_PUBLIC_RESEARCH_LIVE_FAILED");process.exitCode=1;});
