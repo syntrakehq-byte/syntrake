@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { evaluateEnterpriseDcf } from "../intelligence/discountedCashFlow";
+import {projectEnterpriseDcf} from "../intelligence/dcfScenarioProjection";
 const issuerId="11111111-1111-4111-8111-111111111111";
 const asOf="2026-12-04T20:00:00.000Z";
 const evidence={status:"AVAILABLE",schemaVersion:"1.0",revisionId:"annual-test",
@@ -41,4 +42,40 @@ test("requires explicit scenarios and positive terminal spread, refuses reordere
 test("large flows remain exact with integer arithmetic",()=>{
   const r=evaluateEnterpriseDcf(evidence,{...req,scenarios:scenarios.map(x=>({...x,annualFcff:Array(3).fill("999999999999999999999999")}))});
   assert.equal(r.status,"AVAILABLE");if(r.status==="AVAILABLE")assert.equal(r.range.central,"9999999999999999999999990.000000");
+});
+
+const projectionContext={issuerId,asOf,observedAt:asOf,annualPolicyId:"test-policy",assumptionPolicyId:"assumption-policy"};
+const assumptionEvidence={...evidence,revisionId:"assumptions-fixture",rights:{policyId:"assumption-policy",display:true,retentionUntil:null},
+ value:{issuerId,currency:"USD",baseRevisionId:"annual-test",method:"REVENUE_EBIT_TAX_NET_REINVESTMENT_V1",
+ modelScope:"NONFINANCIAL_OPERATING_ENTERPRISE",modelSuitabilityEvidenceId:"fixture-model",
+ scenarios:["CONSERVATIVE","CENTRAL","OPTIMISTIC"].map((name,i)=>({name,assumptionId:"fixture-"+name,rationale:"Synthetic conditional path",
+ waccBps:1200-i*200,terminalGrowthBps:i*100,years:Array.from({length:3},()=>({revenueGrowthBps:0,operatingMarginBps:1000+i*500,
+ effectiveOperatingTaxBps:2000,netReinvestmentBpsOfRevenue:200}))}))}};
+test("conditional projection derives EBIT, operating tax and net reinvestment from reported revenue",()=>{
+ const r=projectEnterpriseDcf({annualEvidence:evidence,assumptionEvidence,context:projectionContext});
+ assert.equal(r.status,"AVAILABLE");if(r.status!=="AVAILABLE")return;
+ assert.deepEqual(r.projections[1].years[0],{year:1,revenue:"1000.000000",ebit:"150.000000",operatingTax:"30.000000",netReinvestment:"20.000000",fcff:"100.000000"});
+ assert.equal(r.projections[0].years[0].fcff,"60.000000");
+ assert.equal(r.projections[2].years[0].fcff,"140.000000");
+ assert.equal(r.dcf.valuePerShare,null);assert.equal(r.dcf.marginOfSafety,null);assert.equal(r.assumptionRevisionId,"assumptions-fixture");
+ assert.equal(r.authority,"NONE");
+});
+test("projection refuses missing, future, mismatched and unlicensed scenario evidence without defaults",()=>{
+ const future="2026-12-05T00:00:00.000Z";
+ for(const e of [null,{...assumptionEvidence,rights:{...assumptionEvidence.rights,display:false}},
+ {...assumptionEvidence,value:{...assumptionEvidence.value,baseRevisionId:"wrong"}},
+ {...assumptionEvidence,value:{...assumptionEvidence.value,modelScope:"BANK"}},
+ {...assumptionEvidence,asKnownAt:future,ingestedAt:future},
+ {...assumptionEvidence,value:{...assumptionEvidence.value,scenarios:assumptionEvidence.value.scenarios.slice(0,2)}}]){
+ assert.equal(projectEnterpriseDcf({annualEvidence:evidence,assumptionEvidence:e,context:projectionContext}).status,"UNAVAILABLE");
+ }
+ const noRevenue={...evidence,value:{...evidence.value,revenue:null}};
+ assert.equal(projectEnterpriseDcf({annualEvidence:noRevenue,assumptionEvidence,context:projectionContext}).status,"UNAVAILABLE");
+});
+test("projection rejects inconsistent scenario ordering and nonpositive terminal cash flow",()=>{
+ const changed=(scenarios:typeof assumptionEvidence.value.scenarios)=>({...assumptionEvidence,value:{...assumptionEvidence.value,scenarios}});
+ const reversed=assumptionEvidence.value.scenarios.map((s,i)=>({...s,years:assumptionEvidence.value.scenarios[2-i].years}));
+ assert.equal(projectEnterpriseDcf({annualEvidence:evidence,assumptionEvidence:changed(reversed),context:projectionContext}).status,"UNAVAILABLE");
+ const loss=assumptionEvidence.value.scenarios.map(s=>({...s,years:s.years.map(y=>({...y,operatingMarginBps:-100}))}));
+ assert.equal(projectEnterpriseDcf({annualEvidence:evidence,assumptionEvidence:changed(loss),context:projectionContext}).status,"UNAVAILABLE");
 });
