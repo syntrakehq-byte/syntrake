@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { evaluateCommonEquity,evaluateRelativeValuation } from "../intelligence/equityValuation";
+import {evaluateOpportunityResearch,summarizeOpportunityDiscovery} from "../intelligence/opportunityResearch";
 const issuerId="11111111-1111-4111-8111-111111111111",asOf="2026-12-04T20:00:00.000Z";
 const instrumentId="fixture-common",listingId="fixture-listing";
 const registry={instrument:{issuerId,instrumentId,kind:"EQUITY" as const,denominationCurrency:"USD"},
@@ -69,4 +70,23 @@ test("relative valuation reuses complete reviewed capital and current quote with
  assert.equal(negative.status,"PARTIAL");if("metrics" in negative){
  assert.equal(negative.metrics.dilutedEquityToReportedNetIncome.value,null);
  assert.equal(negative.metrics.reportedNetIncomeYieldOnDilutedEquity.value,"-0.133333");}
+});
+
+test("discovery preserves real blockers instead of treating financial metrics as trade eligibility",()=>{
+ const source={secHash:"a".repeat(64),nasdaqHash:"b".repeat(64)};
+ const f={observedAt:asOf,revisionIds:["annual"],metrics:{operatingMargin:{value:"0.2"}},capitalReconciliation:null,factors:{status:"PARTIAL",features:[{value:"0.2"}]}};
+ const r=summarizeOpportunityDiscovery([{ticker:"AAA",cik:"0000000001",status:"RESEARCH_METRICS_AVAILABLE",financials:f},
+ {ticker:"BBB",cik:"0000000002",status:"IDENTITY_REVIEW_REQUIRED",financials:null}],asOf,source);
+ assert.equal(r.eligibleCount,0);assert.equal(r.candidates[0].status,"RESEARCH_CANDIDATE");
+ assert.equal(r.candidates[1].status,"RESEARCH_BLOCKED");assert.ok(r.candidates[0].blockers.includes("BROKER_ELIGIBILITY_UNVERIFIED"));
+ assert.equal(r.investmentRanking,null);
+});
+test("canonical orchestration retains relative metrics when assumptions are missing, without ranking",()=>{
+ const r=evaluateOpportunityResearch({annualEvidence:annual,priorAnnualEvidence:null,assumptionEvidence:null,capitalEvidence:capital,quoteEvidence:quote,registry,
+ context:{...context,annualPolicyId:"annual-policy",assumptionPolicyId:"assumptions",approvedRightsPolicyIds:["annual-policy","assumptions","capital-policy","quote-policy"]},
+ sensitivityGrid:null});
+ assert.equal(r.status,"PARTIAL");if(!("relative" in r))return;
+ assert.equal(r.projection.status,"UNAVAILABLE");assert.equal(r.intrinsic,null);
+ assert.equal(r.relative.status,"PARTIAL");assert.equal(r.investmentEligibility,"UNAVAILABLE");assert.equal(r.investmentRanking,null);
+ assert.equal(r.allocation,null);assert.ok(r.blockers.includes("FORECAST_CALIBRATION_UNVERIFIED"));
 });
