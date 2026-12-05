@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {assessConditionalPortfolioRisk} from "../portfolio/portfolioRisk";
+const uuid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+const at="2026-12-05T12:00:00.000Z",accountId=uuid(1),profileRevisionId="profile",mandateRevisionId="mandate";
+const dates=Array.from({length:120},(_,i)=>new Date(Date.UTC(2026,7,7+i)).toISOString().slice(0,10)).filter(d=>![0,6].includes(new Date(d+"T00:00:00Z").getUTCDay()));
+const startDate=dates[0],endDate=dates.at(-1)!;
+const context={accountId,profileRevisionId,asOf:at,observedAt:at};
+const policy={accountId,profileRevisionId,mandateRevisionId,reviewEvidenceId:"fixture-review",scope:"REVIEWED_RESEARCH_POLICY",baseCurrency:"EUR",
+ validFrom:"2026-12-01T00:00:00.000Z",validUntil:"2027-01-01T00:00:00.000Z",
+ method:"EQUAL_WEIGHT_WITH_CASH_RESERVE",cashTargetBps:1000,strategicTargets:[],
+ classLimits:[{assetClass:"EQUITY",minBps:0,maxBps:10000},{assetClass:"FIXED_INCOME",minBps:0,maxBps:10000},{assetClass:"CASH",minBps:1000,maxBps:2000}],
+ maxSingleInstrumentBps:5000,maxDirectIssuerBps:5000,maxSingleFundBps:5000};
+const instruments=[0,1].map(i=>({instrumentId:uuid(10+i),listingId:uuid(20+i),issuerId:uuid(30+i),kind:"EQUITY",assetClass:"EQUITY",currency:"EUR",identityEvidenceId:"identity-"+i,eligibilityReviewId:"eligibility-"+i}));
+const universe={accountId,profileRevisionId,mandateRevisionId,revisionId:"fixture-universe",asKnownAt:at,scope:"REVIEWED_RESEARCH_UNIVERSE",instruments};
+const rightsId=uuid(50),coveragePolicyId="coverage-policy";
+function series(i:number){
+ const instrument=instruments[i];
+ const history={request:{listingId:instrument.listingId,startDate,endDate,asOf:at,interval:"1day" as const,adjustment:"none" as const},
+ status:"AVAILABLE" as const,listingId:instrument.listingId,instrumentId:instrument.instrumentId,providerId:uuid(51),rightsPolicyId:rightsId,currency:"EUR",interval:"1day" as const,adjustment:"none" as const,
+ points:dates.map((marketDate,t)=>({marketDate,close:String(i===0?100+(t%2)*2:100+(t%2)*4),revisionId:uuid(100+i*1000+t),asKnownAt:at,sourceRevision:"a".repeat(64),qualityFlags:[]}))};
+ const value={instrumentId:instrument.instrumentId,listingId:instrument.listingId,currency:"EUR",startDate,endDate,
+ coverage:"REVIEWED_COMPLETE_SESSIONS_AND_CORPORATE_ACTIONS",reviewEvidenceId:"review",sessionCalendarRevisionId:"calendar",
+ sessions:dates,priceBasis:"UNADJUSTED_CLOSES_VERIFIED",distributionBasis:"GROSS_CASH_PER_PRE_ACTION_SHARE",unsupportedActions:false,actions:[]};
+ const coverageEvidence={status:"AVAILABLE",revisionId:"fixture-"+i,schemaVersion:"1.0",firstSeenAt:at,ingestedAt:at,asKnownAt:at,
+ sourceRefs:["review","calendar"].map(originalSourceId=>({provider:"TEST_FIXTURE",originalSourceId,requestId:null,sourceDocumentUri:null})),
+ quality:{coverage:"FULL",flags:[]},rights:{policyId:coveragePolicyId,display:true,retentionUntil:null},value};
+ return {history,coverageEvidence,context:{coveragePolicyId,historyRights:{policyId:rightsId,display:true,retentionUntil:null}}};
+}
+const input={construction:{context,policy,universe},series:[series(0),series(1)],context:{asOf:at,observedAt:at,startDate,endDate,
+ annualizationSessions:252,minimumPairedReturns:60,approvedRightsPolicyIds:[rightsId,coveragePolicyId],riskReviewEvidenceId:"fixture-risk",
+ cashModel:"ZERO_RETURN_CASH_ASSUMPTION",maxAnnualizedVolatilityBps:10000,maxHistoricalDrawdownBps:10000}};
+test("reconstructs aligned returns and computes covariance, portfolio risk and Euler variance contributions",()=>{
+ const r=assessConditionalPortfolioRisk(input);assert.equal(r.status,"CONDITIONAL_RESEARCH");if(r.status!=="CONDITIONAL_RESEARCH")return;
+ assert.equal(r.pairedReturns,dates.length-1);assert.equal(r.metrics.annualizedSampleCovariance.length,2);
+ assert.equal(r.metrics.annualizedSampleCovariance[0][1],r.metrics.annualizedSampleCovariance[1][0]);
+ assert.ok(Math.abs(r.metrics.contributions.reduce((s,v)=>s+v.shareOfPortfolioVariance,0)-1)<1e-9);
+ assert.ok(r.metrics.annualizedHistoricalVolatility>0);assert.ok(r.metrics.maximumHistoricalDrawdown>0);
+ assert.equal(r.executionEligibility,"UNAVAILABLE");assert.equal(r.approvedCovarianceForOptimization,null);
+ assert.deepEqual(assessConditionalPortfolioRisk({...input,series:[...input.series].reverse()}),r);
+ const breached=assessConditionalPortfolioRisk({...input,context:{...input.context,maxAnnualizedVolatilityBps:1}});
+ assert.equal(breached.status,"CONDITIONAL_RESEARCH");if(breached.status==="CONDITIONAL_RESEARCH")assert.ok(breached.breaches.includes("HISTORICAL_VOLATILITY_LIMIT"));
+});
+test("rejects incomplete coverage, rights, identity, missing sessions and stale windows",()=>{
+ const a=input.series[0],b=input.series[1];
+ for(const changed of [{...input,series:[a]}, {...input,series:[a,a]},
+ {...input,context:{...input.context,approvedRightsPolicyIds:[rightsId]}},
+ {...input,series:[a,{...b,coverageEvidence:null}]},
+ {...input,series:[a,{...b,history:{...b.history,points:b.history.points.filter((_,i)=>i!==10)}}]},
+ {...input,context:{...input.context,asOf:"2026-12-25T12:00:00.000Z",observedAt:"2026-12-25T12:00:00.000Z"}}]){
+ assert.equal(assessConditionalPortfolioRisk(changed).status,"UNAVAILABLE");
+ }
+});
