@@ -4,6 +4,7 @@ import {assessConditionalPortfolioRisk} from "../portfolio/portfolioRisk";
 import {optimizeConditionalMinimumVariance} from "../portfolio/minimumVariance";
 import {optimizeConditionalRiskParity} from "../portfolio/riskParity";
 import {optimizeConditionalMeanVariance} from "../portfolio/meanVariance";
+import {optimizeConditionalBlackLitterman} from "../portfolio/blackLitterman";
 const uuid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const at="2026-12-05T12:00:00.000Z",accountId=uuid(1),profileRevisionId="profile",mandateRevisionId="mandate";
 const dates=Array.from({length:120},(_,i)=>new Date(Date.UTC(2026,7,7+i)).toISOString().slice(0,10)).filter(d=>![0,6].includes(new Date(d+"T00:00:00Z").getUTCDay()));
@@ -108,4 +109,35 @@ test("conditional mean variance trades expected return against variance without 
  }
  const neutral=optimizeConditionalMeanVariance(reviewed,settings,{...evidence,value:{...v,forecasts:v.forecasts.map(f=>({...f,annualExpectedReturnBps:0}))}});
  assert.equal(neutral.status,"CONDITIONAL_RESEARCH");if(neutral.status==="CONDITIONAL_RESEARCH")assert.deepEqual(neutral.weights.map(w=>w.weightBps),[5000,4000]);
+});
+
+test("Black-Litterman posterior reverts to reference prior with no views and responds to reviewed uncertainty",()=>{
+ const viewPolicyId="view-policy",settings={method:"CLASS_PRESERVING_BLACK_LITTERMAN",diagonalShrinkageBps:1000,maxSweeps:100,riskAversionMilli:1000,tauBps:500,viewPolicyId};
+ const v={accountId,mandateRevisionId,universeRevisionId:universe.revisionId,currency:"EUR",
+ method:"REVIEWED_REFERENCE_WEIGHTS_AND_INDEPENDENT_RETURN_VIEWS",horizon:"ONE_YEAR",returnBasis:"NOMINAL_GROSS_EXCESS_RETURN",
+ reviewEvidenceId:"fixture-review",referenceRevisionId:"reference",referenceAsKnownAt:at,equilibriumRiskAversionMilli:1000,
+ referenceWeights:instruments.map(i=>({instrumentId:i.instrumentId,listingId:i.listingId,weightBps:5000})),
+ views:[{viewId:"view-1",sourceRevisionId:"estimate-1",asKnownAt:at,
+ terms:[{instrumentId:instruments[0].instrumentId,coefficientBps:10000}],expectedExcessReturnBps:2000,uncertaintyStdBps:100}]};
+ const evidence={status:"AVAILABLE",schemaVersion:"1.0",revisionId:"fixture-views",firstSeenAt:at,ingestedAt:at,asKnownAt:at,publishedAt:at,
+ sourceRefs:["fixture-review","reference","estimate-1"].map(originalSourceId=>({provider:"TEST_FIXTURE",originalSourceId,requestId:null,sourceDocumentUri:null})),
+ quality:{coverage:"FULL",flags:[]},rights:{policyId:viewPolicyId,display:true,retentionUntil:null},value:v};
+ const reviewed={...input,context:{...input.context,approvedRightsPolicyIds:[...input.context.approvedRightsPolicyIds,viewPolicyId]}};
+ const r=optimizeConditionalBlackLitterman(reviewed,settings,evidence);
+ assert.equal(r.status,"CONDITIONAL_RESEARCH");if(r.status!=="CONDITIONAL_RESEARCH")return;
+ assert.ok(r.viewDiagnostics[0].posterior>r.viewDiagnostics[0].prior);
+ assert.ok(r.viewDiagnostics[0].posterior<r.viewDiagnostics[0].target);
+ assert.equal(r.cashWeightBps,1000);assert.equal(r.weights.reduce((s,w)=>s+w.weightBps,0),9000);
+ assert.ok(r.weights.every(w=>w.weightBps<=5000));assert.equal(r.validatedExpectedReturn,null);assert.equal(r.selectedPortfolio,null);
+ const uncertain=optimizeConditionalBlackLitterman(reviewed,settings,{...evidence,value:{...v,views:v.views.map(x=>({...x,uncertaintyStdBps:5000}))}});
+ assert.equal(uncertain.status,"CONDITIONAL_RESEARCH");if(uncertain.status==="CONDITIONAL_RESEARCH")assert.ok(uncertain.viewDiagnostics[0].posterior<r.viewDiagnostics[0].posterior);
+ const prior=optimizeConditionalBlackLitterman(reviewed,settings,{...evidence,value:{...v,views:[]}});
+ assert.equal(prior.status,"CONDITIONAL_RESEARCH");if(prior.status==="CONDITIONAL_RESEARCH")assert.ok(prior.conditionalExcessReturns.every(x=>x.prior===x.posterior));
+ for(const bad of [null,{...evidence,value:{...v,referenceWeights:v.referenceWeights.slice(1)}},
+ {...evidence,value:{...v,views:v.views.map(x=>({...x,uncertaintyStdBps:0}))}},
+ {...evidence,value:{...v,views:v.views.map(x=>({...x,sourceRevisionId:"unknown"}))}},
+ {...evidence,value:{...v,views:[...v.views,{...v.views[0],viewId:"duplicate"}]}}]){
+ assert.equal(optimizeConditionalBlackLitterman(reviewed,settings,bad).status,"UNAVAILABLE");
+ }
+ assert.equal(optimizeConditionalBlackLitterman(input,settings,evidence).status,"UNAVAILABLE");
 });
