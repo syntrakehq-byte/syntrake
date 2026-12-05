@@ -33,11 +33,17 @@ export function describeUsMacro(raw:readonly unknown[],asOf:string,approvedRight
  const cpi=series("CPI_U_ALL_ITEMS_NSA"),u=series("UNEMPLOYMENT_SA"),two=series("TREASURY_2Y_PAR"),ten=series("TREASURY_10Y_PAR");
  const latest=(rows:typeof accepted,max:number)=>rows[0]&&age(asOf.slice(0,10),rows[0].period)>=0&&age(asOf.slice(0,10),rows[0].period)<=max?rows[0]:null;
  const c=latest(cpi,75),unemployment=latest(u,75),y2=latest(two,7),y10=latest(ten,7);
- const previous=c?cpi.find(x=>x.period===(Number(c.period.slice(0,4))-1)+c.period.slice(4)):null;
- const inflation=c&&previous?{basisPoints:signed((atoms(c.value)-atoms(previous.value))*10000n,atoms(previous.value)),period:c.period,revisions:[c.revisionId,previous.revisionId]}:null;
+ const yoy=(row:typeof c)=>{
+  const prior=row?cpi.find(x=>x.period===(Number(row.period.slice(0,4))-1)+row.period.slice(4)):null;
+  return row&&prior?{basisPoints:signed((atoms(row.value)-atoms(prior.value))*10000n,atoms(prior.value)),period:row.period,revisions:[row.revisionId,prior.revisionId]}:null;
+ };
+ const inflation=yoy(c);
+ // Missing prior-year observation is not zero. Older comparable data is explicitly
+ // labelled and never substituted for the latest month's unavailable change.
+ const lastComparable=cpi.filter(x=>age(asOf.slice(0,10),x.period)>=0&&age(asOf.slice(0,10),x.period)<=120).map(yoy).find(x=>x!==null)??null;
  const slope=y2&&y10&&y2.period===y10.period?{basisPoints:signed(atoms(y10.value)-atoms(y2.value),10000n),period:y10.period,revisions:[y2.revisionId,y10.revisionId]}:null;
  return {status:inflation&&unemployment&&y10&&slope?"PARTIAL" as const:inflation||unemployment||y10?"PARTIAL" as const:"UNAVAILABLE" as const,
-   authority:"NONE" as const,region:"US" as const,asOf,inflationYoY:inflation,unemployment,
+   authority:"NONE" as const,region:"US" as const,asOf,inflationYoY:inflation,latestCpiPeriod:c?.period??null,latestComparableInflationYoY:lastComparable,unemployment,
    treasury10Year:y10,treasury2Year:y2,yieldCurve10YMinus2Y:slope,
    realGdpGrowth:null,policyRate:null,waccBps:null,terminalGrowthBps:null,regimeProbability:null,
    limitations:["CURRENT_REVISION_NOT_HISTORICAL_PIT","GDP_AND_POLICY_RATE_UNAVAILABLE","TREASURY_PAR_YIELD_IS_NOT_WACC","NO_GLOBAL_MACRO_COVERAGE"]};
