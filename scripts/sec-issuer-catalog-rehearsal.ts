@@ -40,10 +40,12 @@ async function main(){
   console.log("SEC_CATALOG_LIVE_PG17_PASS",JSON.stringify({observedAt:live.observedAt,contentHash:live.contentHash,inputCount:live.inputCount,accepted:live.rows.length,rejected:live.rejected,ambiguous:live.ambiguous,duplicates:live.duplicates,...counts}));
   // Transfer only public source facts, never credentials, generated registry IDs or fixtures.
   // Numbered chunks and an exact compact payload digest enable independent readback.
+  if(process.env.EXPORT_SEC_CATALOG_TRANSFER==="1"){
   const exportRows=live.rows.map(r=>[r.cik,r.name,r.ticker,r.exchange]);
   const payload=JSON.stringify(exportRows);
   console.log("SEC_CATALOG_TRANSFER_META "+JSON.stringify({version:1,observedAt:live.observedAt,sourceUri:live.sourceUri,contentHash:live.contentHash,payloadHash:createHash("sha256").update(payload).digest("hex"),count:exportRows.length,chunks:Math.ceil(exportRows.length/200)}));
   for(let i=0;i<exportRows.length;i+=200)console.log("SEC_CATALOG_TRANSFER_CHUNK "+JSON.stringify({index:i/200,rows:exportRows.slice(i,i+200)}));
+  }
  }finally{await db.end();}
 }
 main().catch(e=>{console.error("SEC_CATALOG_REHEARSAL_FAILED",e instanceof Error?e.message:"UNKNOWN");process.exitCode=1;});
