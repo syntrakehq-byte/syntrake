@@ -206,3 +206,25 @@ test("operating valuation anchors use exact same-filing tax and investment facts
  const loss=normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":{...g,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest:unit(fact(-160,"2025-01-01"))}}},filings,mapping.cik,observedAt);
  const l=deriveHistoricalAssumptionAnchors(loss,observedAt,[SEC_ANNUAL_POLICY]);assert.equal(l.status,"PARTIAL");if(l.status==="PARTIAL")assert.equal(l.operatingInputs.reportedIncomeTaxExpenseToPretaxIncome,null);
 });
+
+test("trade working capital uses only dated same-accession balances, preserves negative deltas and never fills missing components",()=>{
+ const x=company(),g={...x.facts["us-gaap"],
+ AccountsReceivableNetCurrent:unit(fact(150,undefined),fact(100,undefined,"2024-12-31")),
+ InventoryNet:unit(fact(70,undefined),fact(60,undefined,"2024-12-31")),
+ AccountsPayableCurrent:unit(fact(120,undefined),fact(40,undefined,"2024-12-31")),
+ DepreciationDepletionAndAmortization:unit(fact(60,"2025-01-01"))};
+ const build=(gaap:Record<string,unknown>)=>normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":gaap}},filings,mapping.cik,observedAt);
+ const e=build(g),a=deriveHistoricalAssumptionAnchors(e,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(a.status,"PARTIAL");if(a.status!=="PARTIAL")return;
+ const w=a.operatingInputs.reportedTradeComponents;
+ assert.equal(w.periods[0].reportedTradeComponentsBalance,"100.000000");
+ assert.equal(w.periods[1].reportedTradeComponentsBalance,"120.000000");
+ assert.equal(w.periods[0].changeFromPrior,"-20.000000");
+ assert.equal(w.periods[0].partialReinvestment,"20.000000");
+ assert.equal(w.changeToRevenue?.meanBps,"-200");assert.equal(w.ppeCapexLessDdaPlusTradeChangeToRevenue?.meanBps,"200");
+ assert.equal(a.operatingInputs.operatingWorkingCapitalChange,null);assert.equal(a.netReinvestmentBpsOfRevenue,null);
+ const missing=deriveHistoricalAssumptionAnchors(build({...g,InventoryNet:unit(fact(70,undefined))}),observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(missing.status,"PARTIAL");if(missing.status==="PARTIAL"){assert.equal(missing.operatingInputs.reportedTradeComponents.changeToRevenue,null);assert.equal(missing.operatingInputs.reportedTradeComponents.ppeCapexLessDdaPlusTradeChangeToRevenue,null);}
+ const conflict=deriveHistoricalAssumptionAnchors(build({...g,AccountsPayableCurrent:unit(fact(120,undefined),fact(121,undefined),fact(40,undefined,"2024-12-31"))}),observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(conflict.status,"PARTIAL");if(conflict.status==="PARTIAL")assert.equal(conflict.operatingInputs.reportedTradeComponents.periods[0].reportedTradeComponentsBalance,null);
+});

@@ -140,8 +140,8 @@ export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submission
     annualHistory:e.history.map(facts=>({facts,revisionId:revision(facts)})),
     operatingHistory:e.history.map(annual=>{
       const gaap=obj(obj(e.root.facts)["us-gaap"]);
-      const exact=(tag:string,nonnegative=false):OperatingFacts["pretaxIncome"]=>{
-        const matches=rows(gaap,tag,e.filing).filter(x=>x.start===annual.periodStart&&x.end===annual.periodEnd);
+      const exact=(tag:string,nonnegative=false,instant=false):OperatingFacts["pretaxIncome"]=>{
+        const matches=rows(gaap,tag,e.filing).filter(x=>(instant?x.start===undefined:x.start===annual.periodStart)&&x.end===annual.periodEnd);
         if(!matches.length)return {status:"MISSING",value:null};
         if(matches.some(x=>typeof x.val!=="number"||!Number.isSafeInteger(x.val)||(nonnegative&&x.val<0)))return {status:"CONFLICT",value:null};
         const vals=[...new Set(matches.map(x=>String(x.val)))];
@@ -152,7 +152,8 @@ export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submission
       const facts=operatingFactsSchema.parse({periodStart:annual.periodStart,periodEnd:annual.periodEnd,
         annualRevisionId:revision(annual),pretaxIncome:exact(OPERATING_FACT_TAGS.pretaxIncome),
         incomeTaxExpense:exact(OPERATING_FACT_TAGS.incomeTaxExpense),
-        depreciationDepletionAmortization:exact(OPERATING_FACT_TAGS.depreciationDepletionAmortization,true)});
+        depreciationDepletionAmortization:exact(OPERATING_FACT_TAGS.depreciationDepletionAmortization,true),
+        workingCapital:{accountsReceivable:exact(OPERATING_FACT_TAGS.accountsReceivable,true,true),inventory:exact(OPERATING_FACT_TAGS.inventory,true,true),accountsPayable:exact(OPERATING_FACT_TAGS.accountsPayable,true,true)}});
       return {facts,revisionId:operatingFactsRevision(cik,e.filing.accn,facts)};
     }),
     distributions:collectSecDistributionEvidence(e.root,cik,e.filing,e.history,observedAt)};
