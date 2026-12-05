@@ -4,6 +4,7 @@ import {readNasdaqDirectory} from "../market-data-core/nasdaqResearchUniverse";
 import {SEC_ANNUAL_POLICY} from "../market-data-core/secAnnualStatements";
 import {OPENFIGI_POLICY} from "../market-data-core/openFigiEvidence";
 import {researchNasdaqIssuerBatch} from "../investing-core/intelligence/issuerResearch";
+import {describePublicResearchReadiness} from "../investing-core/strategy/metaIntelligence";
 async function main(){
  const userAgent="SYNTRAKE Registry Research security@syntrake.com";
  const sec=await readSecIssuerCatalog({userAgent});
@@ -13,6 +14,10 @@ async function main(){
  assert.equal(r.opportunities.candidates.length,2);assert.equal(r.opportunities.eligibleCount,0);
  assert.ok(r.opportunities.candidates.every(c=>c.status==="RESEARCH_CANDIDATE"&&c.blockers.includes("COMPLETE_EQUITY_BRIDGE_UNAVAILABLE")));
  console.log("OPPORTUNITY_DISCOVERY_LIVE",JSON.stringify(r.opportunities));
+ const meta=describePublicResearchReadiness(r.opportunities);
+ assert.equal(meta.status,"ABSTAIN");assert.equal(meta.selectedStrategy,null);assert.equal(meta.executionEligibility,"UNAVAILABLE");
+ assert.equal(meta.portfolioMethods.length,7);assert.equal(meta.candidates.length,2);
+ console.log("META_INTELLIGENCE_PUBLIC_LIVE",JSON.stringify(meta));
  for(const row of r.rows){
   console.log("ISSUER_RESEARCH_LIVE",JSON.stringify(row));
   assert.ok(row.financials);assert.ok(row.financials.metrics.operatingMargin.value!==null);
