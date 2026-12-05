@@ -39,7 +39,7 @@ export async function probePublicHistoryCoverage(raw:unknown,issuerName:string,c
  const prices={provider:v.provider,startDate,endDate,observedAt:v.observedAt,source:v.source,providerCalls:v.providerCalls,firstSession:first,lastSession:last,
  candles:dates.length,maximumCalendarGapDays:gap,weekdayOnly:dates.every(d=>![0,6].includes(new Date(d+"T00:00:00Z").getUTCDay())),
  meetsPreliminarySample:dates.length>=121&&days(first,startDate)<=7&&days(endDate,last)<=7&&gap<=7,sessionCoverage:"UNVERIFIED" as const,adjustmentRequested:v.adjustment};
- const a=await readIssuerActionDates(e.ticker,{approvedRightsPolicyIds:options.approvedRightsPolicyIds,clock,transport:options.transport});
+ const a=await readIssuerActionDates(e.ticker,{approvedRightsPolicyIds:options.approvedRightsPolicyIds,clock,...(options.transport?{transport:options.transport}:{})});
  const actions=a.status==="PARTIAL"&&a.cik===e.issuerCik?(()=>{
   const relevant=a.events.filter(r=>r.exDate!==null?r.exDate>=startDate&&r.exDate<=endDate:r.recordDate>=startDate&&r.recordDate<=endDate);
   const known=relevant.filter(r=>r.exDate!==null);
