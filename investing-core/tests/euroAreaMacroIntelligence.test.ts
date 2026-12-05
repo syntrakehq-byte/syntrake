@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {parseEurostatMacro,parseEcbDepositRate,EUROSTAT_POLICY,ECB_POLICY,readEuroAreaMacro} from "../../market-data-core/euroAreaMacro";
 import {describeEuroAreaMacro} from "../intelligence/euroAreaMacroIntelligence";
+import {assessMacroConditions} from "../intelligence/macroConditionSignals";
 const at="2026-12-05T12:00:00.000Z",rights=[EUROSTAT_POLICY,ECB_POLICY];
 function fixture(gdp=false){
  const dims=gdp?{freq:"Q",unit:"CLV_PCH_PRE",s_adj:"SCA",na_item:"B1GQ",geo:"EA21"}:{freq:"M",unit:"RCH_A",coicop18:"TOTAL",geo:"EA21"};
@@ -21,4 +22,22 @@ test("source failure is independent and unapproved sources make no requests",asy
  const r=await readEuroAreaMacro({approvedRightsPolicyIds:rights,clock:()=>new Date(at),transport});
  assert.equal(calls,3);assert.equal(r.sources[0].status,"AVAILABLE");assert.equal(r.sources[1].reason,"MACRO_HTTP_429");
  calls=0;await readEuroAreaMacro({approvedRightsPolicyIds:[],clock:()=>new Date(at),transport});assert.equal(calls,0);
+});
+
+test("condition signals preserve adjacent quarters and distinguish negative growth from a certified recession",()=>{
+ const g=fixture(true);
+ const history={...g,size:[...g.size.slice(0,-1),2],dimension:{...g.dimension,time:{category:{index:{"2026-Q3":0,"2026-Q2":1}}}},value:{"0":-0.2,"1":-0.1},status:{"0":"p"}};
+ const e=[...parseEurostatMacro(fixture(),"HICP_YOY",at),...parseEurostatMacro(history,"REAL_GDP_QOQ",at)];
+ const input={usMacro:[],usPolicyGdp:[],euroArea:e,asOf:at,approvedRightsPolicyIds:rights,policy:{id:"fixture-reference",inflationReferenceBps:200}};
+ const r=assessMacroConditions(input);
+ assert.equal(r.euroArea.status,"AVAILABLE");assert.equal(r.euroArea.growthDirection,"NEGATIVE_GROWTH");
+ assert.equal(r.euroArea.growthTrend,"DECELERATING");assert.equal(r.euroArea.consecutiveNegativeQuarters,true);
+ assert.equal(r.euroArea.contractionWithInflationAboveReference,true);assert.equal(r.euroArea.gdp?.providerFlag,"p");
+ assert.equal(r.euroArea.regimeLabel,null);assert.equal(r.euroArea.regimeProbability,null);
+ assert.equal(r.us.status,"UNAVAILABLE");assert.equal(r.us.growthDirection,null);assert.equal(r.globalRegime,null);
+ const missing=assessMacroConditions({...input,euroArea:parseEurostatMacro(fixture(true),"REAL_GDP_QOQ",at)});
+ assert.equal(missing.euroArea.growthTrend,null);assert.equal(missing.euroArea.consecutiveNegativeQuarters,null);
+ assert.equal(missing.euroArea.contractionWithInflationAboveReference,null);
+ assert.equal(assessMacroConditions({...input,approvedRightsPolicyIds:[]}).euroArea.status,"UNAVAILABLE");
+ assert.throws(()=>assessMacroConditions({...input,policy:{id:"invalid",inflationReferenceBps:-100}}));
 });
