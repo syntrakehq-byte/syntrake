@@ -13,6 +13,8 @@ import {describeEuroAreaMacro} from "../intelligence/euroAreaMacroIntelligence";
 import {describeUsMacro} from "../intelligence/usMacroIntelligence";
 import {readSpfLongHorizon,SPF_POLICY} from "../../market-data-core/spfLongHorizon";
 import {describeLongHorizonValuationContext} from "../intelligence/longHorizonValuationContext";
+import {readPublishedImpliedErp,IMPLIED_ERP_RESEARCH_POLICY} from "../../market-data-core/publishedImpliedErp";
+import {assessCostOfCapitalEvidence} from "../intelligence/costOfCapitalEvidence";
 import {describePublicResearchReadiness} from "../strategy/metaIntelligence";
 import type {UnverifiedImportReadback} from "./readOwnPortfolioImport";
 import type {observationReceipt} from "./observationReceipt";
@@ -63,10 +65,11 @@ export async function readIntegratedPublicResearch(core?:Parameters<typeof readP
   const [sec,directory]=await Promise.all([readSecIssuerCatalog({userAgent,transport}),readNasdaqDirectory({transport})]);
   return researchNasdaqIssuerBatch(sec,directory,{tickers:["AAPL","MSFT"],researchIsinHints:PUBLIC_IDENTITY_TEST_HINTS,asOf:new Date().toISOString(),userAgent,approvedRightsPolicyIds:RIGHTS,transport});
  };
- const [issuers,euro,us,spf]=await Promise.all([
+ const [issuers,euro,us,spf,erp]=await Promise.all([
   issuer().catch(()=>null),readEuroAreaMacro({approvedRightsPolicyIds:RIGHTS,transport}).catch(()=>null),
   readUsMacroEvidence({approvedRightsPolicyIds:RIGHTS,transport}).catch(()=>null),
-  readSpfLongHorizon({approvedRightsPolicyIds:RIGHTS,transport})
+  readSpfLongHorizon({approvedRightsPolicyIds:RIGHTS,transport}),
+  readPublishedImpliedErp({approvedRightsPolicyIds:[IMPLIED_ERP_RESEARCH_POLICY],transport})
  ]);
  const sampleQuotes:Record<string,Awaited<ReturnType<typeof readPublicSampleMarketQuote>>>={};
  if(core&&issuers)for(const r of issuers.rows){sampleQuotes[r.ticker]=await readPublicSampleMarketQuote(r.identityCorroboration,r.identityEvidence.secName,core);}
@@ -82,6 +85,7 @@ export async function readIntegratedPublicResearch(core?:Parameters<typeof readP
    netMargin:r.financials?.metrics.netMargin.value??null,freeCashFlow:r.financials?.metrics.freeCashFlow.value??null,
    operatingValuationAnchors:r.financials?.historicalAssumptionAnchors.status==="PARTIAL"?r.financials.historicalAssumptionAnchors.operatingInputs:null,
    currency:r.financials?.reportingCurrency??null,indicativeQuote:sampleQuotes[r.ticker]??null,identityCorroboration:r.identityCorroboration?{status:r.identityCorroboration.status,source:PUBLIC_IDENTITY_TEST_SOURCE,revisionId:r.identityCorroboration.status==="CORROBORATED_RESEARCH"?r.identityCorroboration.revisionId:null}:null}))??null,
+  costOfCapitalEvidence:assessCostOfCapitalEvidence(erp,completedAt,[IMPLIED_ERP_RESEARCH_POLICY]),
   macro:{euroArea:ea,us:usa,longHorizon:describeLongHorizonValuationContext(spf,us?.evidence??[],completedAt,RIGHTS)},meta:readiness?{status:readiness.status,revisionId:readiness.revisionId,
    methods:readiness.portfolioMethods.map(m=>({method:m.method,runtimeEligibility:m.runtimeEligibility})),
    blockers:readiness.blockers}:null,
