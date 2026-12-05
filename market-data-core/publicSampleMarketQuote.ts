@@ -19,7 +19,7 @@ const name=(s:string)=>s.toUpperCase().replace(/[^A-Z0-9]+/g," ").trim().replace
  * Never use user holdings, never create aliases, never persist vendor data.
  * The caller uses the existing exact-SHA Market Core gate. A matching vendor
  * description plus a quote does NOT establish registry authority. */
-export async function readPublicSampleMarketQuote(raw:unknown,issuerName:string,core:Core,clock=()=>new Date()){
+export async function resolvePublicSampleListing(raw:unknown,issuerName:string,core:Pick<Core,"discover">,clock=()=>new Date()){
  const parsed=evidence.safeParse(raw),start=clock().toISOString();
  if(!parsed.success)return fail("IDENTITY_CORROBORATION_REQUIRED");
  const e=parsed.data;
@@ -31,6 +31,14 @@ export async function readPublicSampleMarketQuote(raw:unknown,issuerName:string,
  if(matches.length!==1)return fail(matches.length?"PROVIDER_LISTING_AMBIGUOUS":"PROVIDER_EXACT_MIC_UNAVAILABLE");
  const c=matches[0];
  if(name(c.name)!==name(issuerName))return fail("PROVIDER_NAME_CONTRADICTION");
+ return {status:"MATCHED_RESEARCH_LISTING" as const,identity:e,selection:{kind:c.kind,symbol:c.symbol,mic:c.mic,currency:c.currency,name:c.name}};
+}
+
+export async function readPublicSampleMarketQuote(raw:unknown,issuerName:string,core:Core,clock=()=>new Date()){
+ const start=clock().toISOString();
+ const resolved=await resolvePublicSampleListing(raw,issuerName,core,clock);
+ if(resolved.status!=="MATCHED_RESEARCH_LISTING")return fail(resolved.reason);
+ const e=resolved.identity,c=resolved.selection;
  const batch=await readMarketDataForCoreConsumer({consumer:"INVESTING",interval:"1day",instruments:[{kind:c.kind,symbol:c.symbol,mic:c.mic,currency:c.currency,name:c.name}]},core).catch(()=>null);
  if(!batch||batch.status!=="AVAILABLE")return fail("DAILY_CLOSE_UNAVAILABLE");
  const q=qSchema.safeParse(batch.results[0]?.data),end=clock().toISOString();
