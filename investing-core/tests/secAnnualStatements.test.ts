@@ -48,3 +48,27 @@ test("uses fixed SEC endpoints, no redirects and exactly two calls",async()=>{
   assert.deepEqual(seen,["https://data.sec.gov/submissions/CIK0000320193.json","https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json"]);
   assert.equal(e.accession,accn);
 });
+
+test("capital inventory uses latest original quarterly filing, preserves fact semantics and never grants bridge authority",()=>{
+  const latest="0000320193-26-000002";
+  const recent={accessionNumber:[latest,accn],reportDate:["2026-09-30","2025-12-31"],filingDate:["2026-11-01","2026-02-01"],
+    acceptanceDateTime:["2026-11-01T10:00:00.000Z","2026-02-01T10:00:00.000Z"],form:["10-Q","10-K"]};
+  const q=(val:number,end="2026-09-30",start?:string)=>({val,end,...(start?{start}:{}),accn:latest,form:"10-Q",filed:"2026-11-01"});
+  const x=company(),g=x.facts["us-gaap"];
+  g.CashAndCashEquivalentsAtCarryingValue=unit(fact(300,undefined),q(350));
+  const evidence=normalizeSecAnnualStatements({...x,facts:{...x.facts,
+    "us-gaap":{...g,LongTermDebtCurrent:unit(q(200),q(201)),LongTermDebtNoncurrent:unit(q(800)),
+      WeightedAverageNumberOfDilutedSharesOutstanding:{units:{shares:[q(120,"2026-09-30","2026-07-01")]}}},
+    dei:{EntityCommonStockSharesOutstanding:{units:{shares:[q(100,"2026-10-25")]}}}
+  }},{...filings,filings:{recent}},mapping,observedAt);
+  const capital=evidence.capital;assert.ok(capital);assert.equal(capital.accession,latest);
+  assert.equal(capital.bridgeAuthority,"NONE");
+  const find=(tag:string)=>capital.facts.find(f=>f.tag===tag);
+  assert.equal(find("CashAndCashEquivalentsAtCarryingValue")?.value,"350");
+  assert.equal(find("LongTermDebtCurrent")?.status,"CONFLICT");
+  assert.equal(find("LongTermDebtNoncurrent")?.value,"800");
+  assert.equal(find("EntityCommonStockSharesOutstanding")?.value,"100");
+  assert.equal(find("WeightedAverageNumberOfDilutedSharesOutstanding")?.value,"120");
+  assert.equal(find("PreferredStockValue")?.status,"MISSING");
+  assert.equal(find("PreferredStockValue")?.value,null);
+});
