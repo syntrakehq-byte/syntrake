@@ -20,7 +20,11 @@ export function describeEuroAreaMacro(raw:readonly unknown[],asOf:string,approve
  const v=found[0];return v&&(maxAge===null||(Date.parse(asOf.slice(0,10))-Date.parse(v.period))/86400000<=maxAge)?v:null;
  };
  const inflation=latest("HICP_YOY",75),gdp=latest("REAL_GDP_QOQ",180),depositRate=latest("ECB_DEPOSIT_RATE",null);
+ const previousPeriod=gdp?new Date(gdp.period+"T00:00:00Z"):null;
+ if(previousPeriod)previousPeriod.setUTCMonth(previousPeriod.getUTCMonth()-3);
+ const priorRows=previousPeriod?rows.filter(x=>x.series==="REAL_GDP_QOQ"&&x.period===previousPeriod.toISOString().slice(0,10)):[];
+ const previousGdp=priorRows.length===1?priorRows[0]:null;
  return {status:inflation||gdp||depositRate?"PARTIAL" as const:"UNAVAILABLE" as const,authority:"NONE" as const,asOf,
- inflationYoY:inflation,realGdpGrowthQoQ:gdp,ecbDepositRate:depositRate,waccBps:null,regimeProbability:null,
+ inflationYoY:inflation,realGdpGrowthQoQ:gdp,previousRealGdpGrowthQoQ:previousGdp,ecbDepositRate:depositRate,waccBps:null,regimeProbability:null,
  limitations:["CURRENT_REVISION_ONLY","PROVIDER_FLAGS_RETAINED","ECB_CHANGE_DATE_NOT_OBSERVATION_DATE","NO_WACC_OR_REGIME_CALIBRATION"]};
 }
