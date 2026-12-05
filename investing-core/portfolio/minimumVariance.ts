@@ -2,6 +2,7 @@ import {createHash} from "node:crypto";
 import {z} from "zod";
 import {constructConditionalPortfolio,portfolioResearchPolicySchema} from "./portfolioConstruction";
 import {assessConditionalPortfolioRisk} from "./portfolioRisk";
+import {regularizeResearchCovariance} from "./researchCovariance";
 type Input=Omit<Parameters<typeof assessConditionalPortfolioRisk>[0],"candidateWeights">;
 const settingsSchema=z.object({method:z.literal("CLASS_PRESERVING_REGULARIZED_MIN_VARIANCE"),
  diagonalShrinkageBps:z.number().int().min(100).max(10000),maxSweeps:z.number().int().min(1).max(100)}).strict();
@@ -22,17 +23,8 @@ export function optimizeConditionalMinimumVariance(input:Input,settings:unknown)
  const original=assessConditionalPortfolioRisk(input);
  if(original.status!=="CONDITIONAL_RESEARCH")return fail("RISK_EVIDENCE_UNAVAILABLE");
  const rows=baseline.weights,n=rows.length,cov=original.metrics.annualizedSampleCovariance;
- if(cov.length!==n||cov.some((r,i)=>r.length!==n||r[i]<=1e-12||r.some((v,j)=>!Number.isFinite(v)||Math.abs(v-cov[j][i])>1e-12)))return fail("COVARIANCE_INVALID");
- const shrink=s.data.diagonalShrinkageBps/10000;
- const matrix=cov.map((r,i)=>r.map((v,j)=>i===j?v:v*(1-shrink)));
- // Cholesky on the actual rounded/shrunk matrix: do not optimize a numerically
- // indefinite matrix even when the underlying sample should be PSD.
- const lower=Array.from({length:n},()=>Array<number>(n).fill(0));
- for(let i=0;i<n;i++)for(let j=0;j<=i;j++){
-  const d=matrix[i][j]-lower[i].slice(0,j).reduce((sum,v,k)=>sum+v*lower[j][k],0);
-  if(i===j){if(!Number.isFinite(d)||d<=1e-14)return fail("REGULARIZED_COVARIANCE_NOT_POSITIVE_DEFINITE");lower[i][j]=Math.sqrt(d);}
-  else lower[i][j]=d/lower[j][j];
- }
+ const matrix=regularizeResearchCovariance(cov,n,s.data.diagonalShrinkageBps);
+ if(!matrix)return fail("REGULARIZED_COVARIANCE_INVALID");
  const w=rows.map(r=>r.weightBps),initial=objective(matrix,w);
  const cap=rows.map(r=>Math.min(p.data.maxSingleInstrumentBps,r.kind==="ETF"?p.data.maxSingleFundBps:10000));
  const direct=new Map<string,number>();
