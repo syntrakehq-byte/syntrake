@@ -15,6 +15,10 @@ async function main(){
   assert.ok(row.financials);assert.ok(row.financials.metrics.operatingMargin.value!==null);
   assert.ok(row.financials.metrics.freeCashFlow.value!==null);
   assert.ok(row.financials.industry);assert.equal(row.financials.quality.authority,"NONE");
+  const factors=row.financials.factors;
+  assert.equal(factors.status,"PARTIAL");assert.ok(factors.features?.every(f=>f.value!==null));
+  assert.equal(factors.authority,"NONE");
+  console.log("ISSUER_FACTORS_LIVE",JSON.stringify({ticker:row.ticker,features:factors.features,authority:factors.authority}));
   const anchors=row.financials.historicalAssumptionAnchors;
   assert.equal(anchors.status,"PARTIAL");if(anchors.status!=="PARTIAL")throw Error("HISTORICAL_ANCHORS_UNAVAILABLE");
   assert.ok(anchors.annualPeriods>=2);assert.ok(anchors.revenueGrowth);assert.ok(anchors.operatingMargin);
