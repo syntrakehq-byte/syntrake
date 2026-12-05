@@ -32,5 +32,12 @@ test("equal weights allocate only the noncash budget and reject infeasible limit
  {...input,universe:{...universe,instruments:universe.instruments.map(i=>({...i,currency:"USD"}))}}]){
  assert.equal(constructConditionalPortfolio(changed).status,"UNAVAILABLE");
  }
- assert.equal(describePortfolioMethods().filter(m=>m.status==="CONDITIONAL_RESEARCH").length,2);
+ assert.equal(describePortfolioMethods().filter(m=>m.status==="CONDITIONAL_RESEARCH").length,3);
+});
+
+test("candidate weights are independently constrained by baseline class totals and all original caps",()=>{
+ const candidate=universe.instruments.map((i,n)=>({instrumentId:i.instrumentId,weightBps:[3500,2501,2999][n]}));
+ assert.equal(constructConditionalPortfolio(input,candidate).status,"CONDITIONAL_RESEARCH");
+ assert.equal(constructConditionalPortfolio(input,candidate.map((w,i)=>({...w,weightBps:[4001,2000,2999][i]}))).status,"UNAVAILABLE");
+ assert.equal(constructConditionalPortfolio(input,candidate.map((w,i)=>({...w,weightBps:[3500,2500,3000][i]}))).status,"UNAVAILABLE");
 });
