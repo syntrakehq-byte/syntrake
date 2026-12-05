@@ -12,7 +12,7 @@ const schema=z.object({scope:z.literal("OWNED_DECLARATION_AND_SEPARATE_PUBLIC_RE
  authority:z.literal("NONE"),revisionId:z.string(),executionEligibility:z.literal("UNAVAILABLE"),valuation:z.null(),portfolioRisk:z.null(),allocation:z.null(),orders:z.null(),
  observation:z.object({portfolioId:z.uuid(),snapshotId:z.uuid(),observationId:z.uuid(),cutoff:z.iso.datetime(),news:z.object({factCount:z.number().int().nullable()})}),
  research:z.object({completedAt:z.iso.datetime(),scope:z.literal("FIXED_PUBLIC_SAMPLE_NOT_PORTFOLIO_HOLDINGS"),
- issuers:z.array(z.object({ticker:z.enum(["AAPL","MSFT"]),status:z.string(),periodEnd:z.string().nullable(),operatingMargin:decimal.nullable(),revenueGrowth:decimal.nullable(),sourceUri:z.string().nullable(),identityCorroboration:z.object({status:z.enum(["CORROBORATED_RESEARCH","UNAVAILABLE"]),source:z.string(),revisionId:z.string().nullable()}).nullable().optional()})).nullable(),
+ issuers:z.array(z.object({ticker:z.enum(["AAPL","MSFT"]),status:z.string(),periodEnd:z.string().nullable(),operatingMargin:decimal.nullable(),revenueGrowth:decimal.nullable(),sourceUri:z.string().nullable(),identityCorroboration:z.object({status:z.enum(["CORROBORATED_RESEARCH","UNAVAILABLE"]),source:z.string(),revisionId:z.string().nullable()}).nullable().optional(),indicativeQuote:z.object({status:z.enum(["INDICATIVE_RESEARCH_QUOTE","UNAVAILABLE"]),authority:z.literal("NONE"),reason:z.string().nullable(),quote:z.object({ticker:z.string(),mic:z.literal("XNGS"),currency:z.literal("USD"),price:decimal,marketDate:z.iso.date(),observedAt:z.iso.datetime(),provider:z.literal("TWELVE_DATA"),priceType:z.literal("DAILY_CLOSE")}).nullable()}).nullable().optional()})).nullable(),
  macro:z.object({euroArea:z.object({inflationYoY:z.object({value:z.number(),period:z.string(),providerFlag:z.string().nullable()}).nullable(),ecbDepositRate:z.object({value:z.number(),period:z.string()}).nullable()}).nullable(),
  us:z.object({unemployment:z.object({value:decimal,period:z.string()}).nullable(),treasury10Year:z.object({value:decimal,period:z.string()}).nullable()}).nullable()}),
  sourceStatus:z.object({issuer:z.string(),euroArea:z.string(),us:z.string()}),meta:z.object({status:z.literal("ABSTAIN"),methods:z.array(z.object({method:z.string(),runtimeEligibility:z.literal("UNAVAILABLE")}))}).nullable()}),
@@ -41,6 +41,7 @@ export default function IntegratedResearchReview({lang,portfolioId,snapshotId,ob
    {data.research.issuers?.map(r=><div key={r.ticker} className="rounded border border-slate-600 p-3">
     <strong>{r.ticker}</strong> · {r.periodEnd??c.missing}<p>{c.operating}: {percent(r.operatingMargin)}</p><p>{c.growth}: {percent(r.revenueGrowth)}</p>
     {r.identityCorroboration&&<p>{lang==="pt"?"Identidade em investigação":lang==="fr"?"Identité en recherche":"Research identity"}: {r.identityCorroboration.status==="CORROBORATED_RESEARCH"?(lang==="pt"?"ISIN e ticker corroborados — revisão canónica pendente":lang==="fr"?"ISIN et ticker corroborés — validation canonique en attente":"ISIN and ticker corroborated — canonical review pending"):c.missing}</p>}
+    {r.indicativeQuote&&<p>{lang==="pt"?"Cotação indicativa de fecho":lang==="fr"?"Clôture indicative":"Indicative daily close"}: {r.indicativeQuote.quote?`${r.indicativeQuote.quote.price} USD · ${r.indicativeQuote.quote.marketDate} · Twelve Data`:c.missing}</p>}
     {r.sourceUri?.startsWith("https://www.sec.gov/Archives/")&&<a href={r.sourceUri} target="_blank" rel="noreferrer" className="text-sky-300 underline">SEC</a>}
    </div>)??<p>{c.missing}</p>}
    <h4 className="font-semibold">{c.macro}</h4>
@@ -49,7 +50,7 @@ export default function IntegratedResearchReview({lang,portfolioId,snapshotId,ob
    <p>US Treasury 10Y: {data.research.macro.us?.treasury10Year?data.research.macro.us.treasury10Year.value+"% · "+data.research.macro.us.treasury10Year.period:c.missing}</p>
    <p>{data.research.meta?.status??c.missing} · {data.research.meta?.methods.length??c.missing} methods</p>
    <p className="text-amber-200">{c.blocked}</p>
-   <details><summary>Evidence / blockers</summary><p className="break-all text-xs">{data.revisionId}</p><ul className="text-xs">{data.blockers.map(b=><li key={b}>{b}</li>)}</ul></details>
+   <details><summary>Evidence / blockers</summary><p className="break-all text-xs">{data.revisionId}</p><ul className="text-xs break-all">{data.blockers.map(b=><li key={b}>{b}</li>)}</ul></details>
   </div>}
  </section>;
 }

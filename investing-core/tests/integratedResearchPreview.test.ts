@@ -24,3 +24,22 @@ test("bind only a recent exact-SHA immutable owner-scoped observation; no amount
  macro:{euroArea:null,us:null},meta:null,sourceStatus:{issuer:"UNAVAILABLE",euroArea:"UNAVAILABLE",us:"UNAVAILABLE"}});
  assert.equal(r.portfolioRisk,null);assert.equal(r.valuation,null);assert.equal(r.orders,null);assert.equal(r.executionEligibility,"UNAVAILABLE");
 });
+
+import {readPublicSampleMarketQuote} from "../../market-data-core/publicSampleMarketQuote";
+test("public quote diagnostic requires exact current corroboration and market listing, never canonical authority",async()=>{
+ const now="2026-12-05T15:18:00.000Z";
+ const e={status:"CORROBORATED_RESEARCH",authority:"NONE",ticker:"AAPL",issuerCik:"0000320193",requestedMic:"XNGS",currency:"USD",requestedIsin:"US0378331005",observedAt:now,secHash:"a".repeat(64),responseHash:"b".repeat(64),revisionId:"sha256:"+"c".repeat(64),canonicalInstrumentId:null,canonicalListingId:null};
+ const candidate={name:"Apple Inc",symbol:"AAPL",mic:"XNGS",currency:"USD",kind:"EQUITY" as const,token:"fixture"};
+ const quote={status:"AVAILABLE" as const,kind:"EQUITY" as const,symbol:"AAPL",name:"Apple Inc",mic:"XNGS",currency:"USD",price:"100",marketDate:"2026-12-03",observedAt:now,provider:"TWELVE_DATA" as const,interval:"1day" as const,priceType:"DAILY_CLOSE" as const,exchangeTimezone:"America/New_York",source:"PROVIDER" as const,providerCalls:1 as const};
+ let discoveryCalls=0,quoteCalls=0;
+ const core={discover:async()=>{discoveryCalls++;return [candidate];},readInstrument:async()=>{quoteCalls++;return quote;}};
+ const clock=()=>new Date(now);
+ assert.equal((await readPublicSampleMarketQuote(null,"Apple Inc",core,clock)).status,"UNAVAILABLE");
+ assert.equal(discoveryCalls,0);assert.equal(quoteCalls,0);
+ assert.equal((await readPublicSampleMarketQuote(e,"Apple Inc",{...core,discover:async()=>[{...candidate,mic:"XNAS"}]},clock)).status,"UNAVAILABLE");
+ assert.equal(quoteCalls,0);
+ const result=await readPublicSampleMarketQuote(e,"Apple Inc",core,clock);
+ assert.equal(result.status,"INDICATIVE_RESEARCH_QUOTE");assert.equal(result.canonicalInstrumentId,null);assert.equal(result.authority,"NONE");assert.equal(result.quote?.price,"100");
+ assert.equal(quoteCalls,1);
+ assert.equal((await readPublicSampleMarketQuote(e,"Apple Inc",{...core,readInstrument:async()=>({...quote,marketDate:"2026-12-05"})},clock)).status,"UNAVAILABLE");
+});

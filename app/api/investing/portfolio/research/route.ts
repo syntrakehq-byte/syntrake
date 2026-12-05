@@ -1,5 +1,7 @@
 import type {Pool} from "pg";
 import {auth} from "@clerk/nextjs/server";
+import {getDynamicMarketCore} from "@/market-data-core/dynamicMarketServer";
+import {isPersonalMarketReady} from "@/market-data-core/personalMarketGate";
 import {z} from "zod";
 import {isPortfolioObservationReady,makeImportPool} from "@/investing-core/server/importPreviewRuntime";
 import {assertPreviewImportCatalogReady} from "@/investing-core/server/verifyPreviewImportCatalog";
@@ -29,7 +31,7 @@ export async function POST(request:Request){
   const bound=bindObservationForResearch(snapshot,receipt,ids.data.observationId,env.VERCEL_GIT_COMMIT_SHA!,new Date().toISOString());
   if(!bound)return reply(409,{error:"FRESH_OBSERVATION_REQUIRED"});
   await pool.end();pool=undefined;
-  const research=await readIntegratedPublicResearch();
+  const research=await readIntegratedPublicResearch(isPersonalMarketReady(env)?getDynamicMarketCore():undefined);
   return reply(200,composeIntegratedResearchReview(bound,research));
  }catch(e){
   if(e instanceof PortfolioImportReadBlocked&&["NOT_AUTHORIZED","NOT_FOUND"].includes(e.code))return reply(404,{error:"NOT_FOUND"});
