@@ -6,6 +6,7 @@ import { isPersonalMarketReady } from "../market-data-core/personalMarketGate";
 import { readMarketDataForCoreConsumer } from "../market-data-core/consumerMarketService";
 import { MarketDataError } from "../market-data-core/identity";
 import { observeDeclaredCash } from "../investing-core/portfolio/declaredCashObservation";
+import {readIntegratedPublicResearch} from "../investing-core/server/integratedResearchPreview";
 
 import { readInvestingNewsV1, readEngineNewsEvidenceV1 } from "../news-core/engineNewsReader";
 
@@ -136,6 +137,14 @@ async function main() {
   console.log("IC1_PREVIEW_NEWS_EVIDENCE_PASS", { sha: env.VERCEL_GIT_COMMIT_SHA, asOf,
     publications: page.publications.news.data.length, facts: page.events.news.data.length,
     evidenceRows: evidence.data.length, paginationComplete: page.paginationComplete });
+
+  // Same public research path as the authenticated Preview. Do not log prices,
+  // vendor payloads, identifiers for private holdings, or credentials. A missing
+  // exact venue/quote remains an explicit partial result, not a build success claim.
+  stage="public-quote-evidence";
+  const research=await readIntegratedPublicResearch(createDynamicMarketGateway({env}));
+  const rows=research.issuers?.map(r=>({ticker:r.ticker,identity:r.identityCorroboration?.status??"UNAVAILABLE",quote:r.indicativeQuote?.status??"UNAVAILABLE",reason:r.indicativeQuote?.reason??null,marketDate:r.indicativeQuote?.quote?.marketDate??null}))??[];
+  console.log("IC13_PREVIEW_PUBLIC_QUOTE_EVIDENCE",JSON.stringify({rows,available:rows.filter(r=>r.quote==="INDICATIVE_RESEARCH_QUOTE").length,authority:"NONE"}));
 
 }
 main().catch((error: unknown) => {
