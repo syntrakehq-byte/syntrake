@@ -29,3 +29,17 @@ test("XML external entities and unsafe article links fail closed", () => {
   assert.throws(() => parseRssNewsFeed(base("RSS_2"), `<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY x SYSTEM "file:///secret">]><rss/>`, "2026-11-16T10:01:00Z"), /GLOBAL_NEWS_XML_INVALID/);
   assert.throws(() => parseRssNewsFeed(base("RSS_2"), `<?xml version="1.0"?><rss><item><guid>x</guid><title>X</title><link>https://evil.example.org/x</link></item></rss>`, "2026-11-16T10:01:00Z"), /GLOBAL_NEWS_ITEM_INVALID/);
 });
+
+test("RSS ignores self-closing Atom links before paired RSS article links", () => {
+  const xml = `<rss xmlns:atom="http://www.w3.org/2005/Atom"><channel><item><atom:link rel="self" href="https://feeds.example.org/rss"/><title>Market statement</title><link>https://feeds.example.org/releases/1</link><guid>release-1</guid></item></channel></rss>`;
+  const items = parseRssNewsFeed(base("RSS_2"), xml, "2026-11-16T10:01:00Z");
+  assert.equal(items.length, 1);
+  assert.equal(items[0].originalUrl, "https://feeds.example.org/releases/1");
+  assert.equal(items[0].title, "Market statement");
+});
+test("RSS invalid fields retain fail-closed behavior and safe diagnostic codes", () => {
+  const parse = (item: string) => parseRssNewsFeed(base("RSS_2"), "<rss><channel><item>" + item + "</item></channel></rss>", "2026-11-16T10:01:00Z");
+  assert.throws(() => parse("<guid>x</guid><title>X</title><link>http://feeds.example.org/a</link>"), /GLOBAL_NEWS_ITEM_INVALID_URL/);
+  assert.throws(() => parse("<guid>x</guid><title>X</title><link>https://evil.example.org/a</link>"), /GLOBAL_NEWS_ITEM_INVALID_HOST/);
+  assert.throws(() => parse("<guid>x</guid><link>https://feeds.example.org/a</link>"), /GLOBAL_NEWS_ITEM_INVALID_TITLE/);
+});
