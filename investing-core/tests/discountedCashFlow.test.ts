@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateEnterpriseDcf } from "../intelligence/discountedCashFlow";
+import { evaluateEnterpriseDcf, analyzeEnterpriseDcfSensitivity } from "../intelligence/discountedCashFlow";
 import {projectEnterpriseDcf} from "../intelligence/dcfScenarioProjection";
 const issuerId="11111111-1111-4111-8111-111111111111";
 const asOf="2026-12-04T20:00:00.000Z";
@@ -78,4 +78,34 @@ test("projection rejects inconsistent scenario ordering and nonpositive terminal
  assert.equal(projectEnterpriseDcf({annualEvidence:evidence,assumptionEvidence:changed(reversed),context:projectionContext}).status,"UNAVAILABLE");
  const loss=assumptionEvidence.value.scenarios.map(s=>({...s,years:s.years.map(y=>({...y,operatingMarginBps:-100}))}));
  assert.equal(projectEnterpriseDcf({annualEvidence:evidence,assumptionEvidence:changed(loss),context:projectionContext}).status,"UNAVAILABLE");
+});
+
+test("DCF sensitivity reuses the central path and exact valuation; higher WACC lowers value on positive flows",()=>{
+ const grid={waccOffsetsBps:[100,0,-100],terminalGrowthOffsetsBps:[100,-100,0]};
+ const r=analyzeEnterpriseDcfSensitivity(evidence,req,grid);
+ assert.equal(r.status,"AVAILABLE");if(r.status!=="AVAILABLE")return;
+ assert.equal(r.totalCells,9);assert.equal(r.validCells,9);
+ assert.equal(r.centralEnterpriseValue,"1000.000000");
+ const cell=(w:number,g:number)=>r.cells.find(c=>c.waccOffsetBps===w&&c.terminalGrowthOffsetBps===g)!;
+ assert.equal(cell(0,0).enterpriseValue,r.centralEnterpriseValue);
+ assert.equal(cell(0,0).relativeChange,"0.000000");
+ assert.equal(cell(0,0).terminalValueFraction,r.centralTerminalValueFraction);
+ assert.ok(Number(cell(-100,0).enterpriseValue)>Number(cell(0,0).enterpriseValue));
+ assert.ok(Number(cell(100,0).enterpriseValue)<Number(cell(0,0).enterpriseValue));
+ assert.ok(Number(cell(0,100).enterpriseValue)>Number(cell(0,0).enterpriseValue));
+ assert.equal(r.scenarioSpread,"1.000000");
+ assert.equal(r.probability,null);assert.equal(r.confidenceInterval,null);assert.equal(r.authority,"NONE");
+});
+test("DCF sensitivity preserves invalid cells and rejects invalid grids or unsupported base evidence",()=>{
+ const grid={waccOffsetsBps:[-900,0,100],terminalGrowthOffsetsBps:[-100,0,500]};
+ const r=analyzeEnterpriseDcfSensitivity(evidence,req,grid);
+ assert.equal(r.status,"PARTIAL");if(r.status!=="PARTIAL")return;
+ const bad=r.cells.find(c=>c.waccOffsetBps===-900&&c.terminalGrowthOffsetBps===500)!;
+ assert.equal(bad.status,"UNAVAILABLE");assert.equal(bad.enterpriseValue,null);
+ assert.equal(bad.reason,"PARAMETER_OUTSIDE_MODEL_DOMAIN");
+ assert.equal(r.totalCells,9);assert.ok(r.validCells<9);
+ for(const invalid of [{...grid,waccOffsetsBps:[0,0,100]},{...grid,waccOffsetsBps:[-1,1,2]},{...grid,terminalGrowthOffsetsBps:[-100,0,1001]}]){
+   assert.equal(analyzeEnterpriseDcfSensitivity(evidence,req,invalid).status,"UNAVAILABLE");
+ }
+ assert.equal(analyzeEnterpriseDcfSensitivity(null,req,grid).status,"UNAVAILABLE");
 });
