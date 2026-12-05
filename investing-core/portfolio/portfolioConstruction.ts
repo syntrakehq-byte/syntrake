@@ -106,6 +106,7 @@ export function describePortfolioMethods(){
   {method:"EQUAL_WEIGHT_WITH_CASH_RESERVE",status:"CONDITIONAL_RESEARCH"},
   {method:"MINIMUM_VARIANCE",status:"CONDITIONAL_RESEARCH"},
   {method:"RISK_PARITY",status:"CONDITIONAL_RESEARCH"},
-  ...["REGULARIZED_MEAN_VARIANCE","BLACK_LITTERMAN","HIERARCHICAL_RISK_PARITY"].map(method=>({method,status:"SUSPENDED_PENDING_VERIFIED_MODEL_INPUTS"}))
+  {method:"REGULARIZED_MEAN_VARIANCE",status:"CONDITIONAL_RESEARCH"},
+  ...["BLACK_LITTERMAN","HIERARCHICAL_RISK_PARITY"].map(method=>({method,status:"SUSPENDED_PENDING_VERIFIED_MODEL_INPUTS"}))
  ].map(m=>({...m,authority:"NONE" as const}));
 }

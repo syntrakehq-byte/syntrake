@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {assessConditionalPortfolioRisk} from "../portfolio/portfolioRisk";
 import {optimizeConditionalMinimumVariance} from "../portfolio/minimumVariance";
 import {optimizeConditionalRiskParity} from "../portfolio/riskParity";
+import {optimizeConditionalMeanVariance} from "../portfolio/meanVariance";
 const uuid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const at="2026-12-05T12:00:00.000Z",accountId=uuid(1),profileRevisionId="profile",mandateRevisionId="mandate";
 const dates=Array.from({length:120},(_,i)=>new Date(Date.UTC(2026,7,7+i)).toISOString().slice(0,10)).filter(d=>![0,6].includes(new Date(d+"T00:00:00Z").getUTCDay()));
@@ -80,4 +81,31 @@ test("risk parity reduces risk-share imbalance, preserves caps and reports unatt
  const loose={...input,construction:{...input.construction,policy:{...policy,maxSingleInstrumentBps:8000,maxDirectIssuerBps:8000}}};
  const equalized=optimizeConditionalRiskParity(loose,settings);assert.equal(equalized.status,"CONDITIONAL_RESEARCH");
  if(equalized.status==="CONDITIONAL_RESEARCH")assert.equal(equalized.targetToleranceMet,true);
+});
+
+test("conditional mean variance trades expected return against variance without relaxing policy",()=>{
+ const forecastPolicyId="forecast-policy";
+ const settings={method:"CLASS_PRESERVING_REGULARIZED_MEAN_VARIANCE",diagonalShrinkageBps:1000,maxSweeps:100,riskAversionMilli:1000,forecastPolicyId};
+ const v={accountId,mandateRevisionId,universeRevisionId:universe.revisionId,currency:"EUR",method:"REVIEWED_CONDITIONAL_EXPECTED_RETURNS",
+ horizon:"ONE_YEAR",returnBasis:"NOMINAL_NET_RECURRING_COST_BEFORE_PERSONAL_TAX_AND_TRADES",reviewEvidenceId:"fixture-review",
+ forecasts:instruments.map((i,n)=>({instrumentId:i.instrumentId,listingId:i.listingId,annualExpectedReturnBps:n===0?-1000:3000,sourceRevisionId:"estimate-"+n,asKnownAt:at}))};
+ const evidence={status:"AVAILABLE",schemaVersion:"1.0",revisionId:"fixture-forecasts",firstSeenAt:at,ingestedAt:at,asKnownAt:at,publishedAt:at,
+ sourceRefs:["fixture-review","estimate-0","estimate-1"].map(originalSourceId=>({provider:"TEST_FIXTURE",originalSourceId,requestId:null,sourceDocumentUri:null})),
+ quality:{coverage:"FULL",flags:[]},rights:{policyId:forecastPolicyId,display:true,retentionUntil:null},value:v};
+ const reviewed={...input,context:{...input.context,approvedRightsPolicyIds:[...input.context.approvedRightsPolicyIds,forecastPolicyId]}};
+ const r=optimizeConditionalMeanVariance(reviewed,settings,evidence);
+ assert.equal(r.status,"CONDITIONAL_RESEARCH");if(r.status!=="CONDITIONAL_RESEARCH")return;
+ assert.deepEqual(r.weights.map(w=>w.weightBps),[4000,5000]);assert.equal(r.cashWeightBps,1000);
+ assert.ok(r.comparison.candidateConditionalAnnualReturn>r.comparison.baselineConditionalAnnualReturn);
+ assert.ok(r.comparison.candidateRegularizedUtility>r.comparison.baselineRegularizedUtility);
+ assert.equal(r.validatedExpectedReturn,null);assert.equal(r.selectedPortfolio,null);
+ assert.equal(optimizeConditionalMeanVariance(input,settings,evidence).status,"UNAVAILABLE");
+ for(const bad of [null,{...evidence,value:{...v,forecasts:v.forecasts.slice(1)}},
+ {...evidence,value:{...v,forecasts:v.forecasts.map(f=>({...f,listingId:uuid(999)}))}},
+ {...evidence,value:{...v,forecasts:v.forecasts.map(f=>({...f,sourceRevisionId:"unknown"}))}},
+ {...evidence,rights:{...evidence.rights,retentionUntil:at}}]){
+ assert.equal(optimizeConditionalMeanVariance(reviewed,settings,bad).status,"UNAVAILABLE");
+ }
+ const neutral=optimizeConditionalMeanVariance(reviewed,settings,{...evidence,value:{...v,forecasts:v.forecasts.map(f=>({...f,annualExpectedReturnBps:0}))}});
+ assert.equal(neutral.status,"CONDITIONAL_RESEARCH");if(neutral.status==="CONDITIONAL_RESEARCH")assert.deepEqual(neutral.weights.map(w=>w.weightBps),[5000,4000]);
 });
