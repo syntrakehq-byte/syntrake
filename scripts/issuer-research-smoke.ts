@@ -14,8 +14,11 @@ async function main(){
   console.log("ISSUER_RESEARCH_LIVE",JSON.stringify(row));
   assert.ok(row.financials);assert.ok(row.financials.metrics.operatingMargin.value!==null);
   assert.ok(row.financials.metrics.freeCashFlow.value!==null);
+  assert.ok(row.financials.industry);assert.equal(row.financials.quality.authority,"NONE");
   assert.equal(row.instrumentEligibility,"UNAVAILABLE");assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);
  }
+ assert.equal(r.comparison?.status,"NOT_COMPARABLE");assert.equal(r.comparison?.reason,"DIFFERENT_SEC_SIC");
+ console.log("ISSUER_QUALITY_COMPARISON",JSON.stringify(r.comparison));
  console.log("ISSUER_RESEARCH_LIVE_PASS",{count:r.rows.length,eligible:0});
 }
 main().catch(e=>{console.error("ISSUER_RESEARCH_LIVE_FAILED",e instanceof Error?e.message:"UNKNOWN");process.exitCode=1;});

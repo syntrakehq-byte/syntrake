@@ -4,6 +4,7 @@ import {readOpenFigiEvidence} from "../../market-data-core/openFigiEvidence";
 import type {SecIssuerSnapshot} from "../../market-data-core/secIssuerCatalog";
 import {readSecIssuerAnnualResearch,SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
 import {calculateAnnualMetrics} from "./fundamentalAnalysis";
+import {describeFinancialQuality,compareFinancialQuality,type FinancialQualityInput} from "./financialQuality";
 
 const time=z.iso.datetime({precision:3});
 const token=z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/);
@@ -33,9 +34,10 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
  if(explicit&&remaining.length!==explicit.length)throw Error("ISSUER_RESEARCH_CANDIDATE_UNAVAILABLE");
  const batch=remaining.slice(0,limit);
  const shared={...(options.transport?{transport:options.transport}:{}),...(options.clock?{clock:options.clock}:{})};
- if(!batch.length)return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows:[],nextCursor:null,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash};
+ if(!batch.length)return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows:[],comparison:null,nextCursor:null,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash};
  const figi=await readOpenFigiEvidence(sec,batch.map(x=>({ticker:x.ticker,mic:x.mic,currency:"USD" as const})),shared);
  const rows=[];
+ const profiles:FinancialQualityInput[]=[];
  for(let i=0;i<batch.length;i++){
    const candidate=batch[i],identity=figi[i];
    const base={ticker:candidate.ticker,cik:candidate.cik,mic:candidate.mic,authority:"NONE" as const,
@@ -51,13 +53,14 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
       rows.push({...base,status:"FINANCIAL_EVIDENCE_STALE" as const,financials:null});continue;
     }
     const metrics=calculateAnnualMetrics(e.current,e.prior);
-    rows.push({...base,status:classify(metrics),financials:{scope:e.scope,reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
+    profiles.push({cik:e.cik,industry:e.industry,accountingBasis:e.current.accountingBasis,reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,observedAt:e.observedAt,revisionIds:e.revisionIds,metrics});
+    rows.push({...base,status:classify(metrics),financials:{scope:e.scope,industry:e.industry,quality:describeFinancialQuality(metrics),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
      observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics}});
    }catch{
     rows.push({...base,status:"FINANCIAL_EVIDENCE_UNAVAILABLE" as const,financials:null});
    }
    if(i+1<batch.length)await new Promise(resolve=>setTimeout(resolve,200));
  }
- return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows,
+ return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows,comparison:profiles.length===2?compareFinancialQuality(profiles[0],profiles[1],(options.clock??(()=>new Date()))().toISOString()):null,
   nextCursor:!explicit&&remaining.length>batch.length?batch.at(-1)!.ticker:null,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash};
 }

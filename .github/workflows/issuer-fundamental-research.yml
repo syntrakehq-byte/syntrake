@@ -6,6 +6,7 @@ on:
       - "market-data-core/secAnnualStatements.ts"
       - "investing-core/intelligence/**"
       - "investing-core/tests/secAnnualStatements.test.ts"
+      - "investing-core/tests/financialQuality.test.ts"
       - "scripts/issuer-research-smoke.ts"
       - ".github/workflows/issuer-fundamental-research.yml"
   workflow_dispatch:
@@ -23,5 +24,5 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: npx tsx --test investing-core/tests/secAnnualStatements.test.ts investing-core/tests/fundamentalAnalysis.test.ts investing-core/tests/equityValuation.test.ts investing-core/tests/discountedCashFlow.test.ts
+      - run: npx tsx --test investing-core/tests/financialQuality.test.ts investing-core/tests/secAnnualStatements.test.ts investing-core/tests/fundamentalAnalysis.test.ts investing-core/tests/equityValuation.test.ts investing-core/tests/discountedCashFlow.test.ts
       - run: npx tsx scripts/issuer-research-smoke.ts
