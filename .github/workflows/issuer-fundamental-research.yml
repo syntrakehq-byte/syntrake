@@ -5,6 +5,7 @@ on:
       - "market-data-core/annualStatement.ts"
       - "market-data-core/secAnnualStatements.ts"
       - "investing-core/intelligence/**"
+      - "investing-core/strategy/metaIntelligence.ts"
       - "investing-core/tests/secAnnualStatements.test.ts"
       - "investing-core/tests/financialQuality.test.ts"
       - "scripts/issuer-research-smoke.ts"
@@ -26,3 +27,5 @@ jobs:
       - run: npm ci
       - run: npx tsx --test investing-core/tests/financialQuality.test.ts investing-core/tests/secAnnualStatements.test.ts investing-core/tests/fundamentalAnalysis.test.ts investing-core/tests/equityValuation.test.ts investing-core/tests/discountedCashFlow.test.ts
       - run: npx tsx scripts/issuer-research-smoke.ts
+      - run: npx tsx scripts/euro-macro-smoke.ts
+      - run: npx tsx scripts/us-macro-smoke.ts
