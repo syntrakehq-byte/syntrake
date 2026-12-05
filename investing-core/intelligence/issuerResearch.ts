@@ -32,7 +32,7 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
  const remaining=screen.candidates.filter(x=>explicit?explicit.includes(x.ticker):x.ticker>after);
  if(explicit&&remaining.length!==explicit.length)throw Error("ISSUER_RESEARCH_CANDIDATE_UNAVAILABLE");
  const batch=remaining.slice(0,limit);
- const shared={transport:options.transport,clock:options.clock};
+ const shared={...(options.transport?{transport:options.transport}:{}),...(options.clock?{clock:options.clock}:{})};
  if(!batch.length)return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows:[],nextCursor:null,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash};
  const figi=await readOpenFigiEvidence(sec,batch.map(x=>({ticker:x.ticker,mic:x.mic,currency:"USD" as const})),shared);
  const rows=[];
