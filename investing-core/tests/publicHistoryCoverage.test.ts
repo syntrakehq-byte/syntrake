@@ -60,10 +60,9 @@ test("dated Nasdaq schedule counts early closes, identifies missing last session
  assert.equal(expected.length,251);
  const full=compareNasdaqPublishedSchedule({...c,dates:expected});
  assert.equal(full.status,"MATCHES_PUBLISHED_SCHEDULE");
- if(full.status==="UNAVAILABLE")return assert.fail("schedule unavailable");
  assert.equal(full.expectedSessions,251);assert.equal(full.actualSessionCoverage,null);
  assert.deepEqual(full.earlyCloseDates,["2025-12-24","2026-11-27"]);
  const gap=compareNasdaqPublishedSchedule({...c,dates:expected.slice(0,-1)});
- assert.equal(gap.status,"DIFFERENCES_FOUND");if(gap.status!=="UNAVAILABLE"){assert.deepEqual(gap.missingDates,["2026-12-04"]);assert.deepEqual(gap.unexpectedDates,[]);}
+ assert.equal(gap.status,"DIFFERENCES_FOUND");assert.deepEqual(gap.missingDates,["2026-12-04"]);assert.deepEqual(gap.unexpectedDates,[]);
  for(const bad of [{...c,mic:"XNYS"},{...c,startDate:"2025-11-30"},{...c,endDate:"2027-01-01"},{...c,observedAt:"2026-12-04T15:00:00.000Z"}])assert.equal(compareNasdaqPublishedSchedule({...bad,dates:expected}).status,"UNAVAILABLE");
 });

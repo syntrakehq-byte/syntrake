@@ -109,3 +109,16 @@ test("DCF sensitivity preserves invalid cells and rejects invalid grids or unsup
  }
  assert.equal(analyzeEnterpriseDcfSensitivity(null,req,grid).status,"UNAVAILABLE");
 });
+
+import {solveConditionalFcffGrowth} from "../intelligence/discountedCashFlow";
+test("reverse DCF finds exact zero growth or brackets market-implied FCFF growth using fixed first flow",()=>{
+ const r=solveConditionalFcffGrowth(evidence,req,"1000");
+ assert.equal(r.status,"CONDITIONAL_BRACKET");assert.equal(r.bracket.lowerGrowthBps,0);assert.equal(r.bracket.upperGrowthBps,0);
+ assert.equal(r.gridExact,true);assert.equal(r.impliedGrowthBps,null);
+ const between=solveConditionalFcffGrowth(evidence,req,"1000.010000");
+ assert.equal(between.status,"CONDITIONAL_BRACKET");assert.equal(between.bracket.lowerGrowthBps,0);assert.equal(between.bracket.upperGrowthBps,1);
+ assert.ok(Number(between.bracket.lowerResidual)<0);assert.ok(Number(between.bracket.upperResidual)>0);
+ const outside=solveConditionalFcffGrowth(evidence,req,"1");assert.equal(outside.status,"OUTSIDE_SEARCH_DOMAIN");assert.equal(outside.bracket,null);
+ for(const target of [null,"0","-1","NaN"])assert.equal(solveConditionalFcffGrowth(evidence,req,target).status,"UNAVAILABLE");
+ assert.equal(solveConditionalFcffGrowth(null,req,"1000").status,"UNAVAILABLE");
+});

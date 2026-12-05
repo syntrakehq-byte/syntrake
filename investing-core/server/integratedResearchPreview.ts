@@ -87,6 +87,7 @@ export async function readIntegratedPublicResearch(core?:Parameters<typeof readP
    revisions:r.financials?.revisionIds??[],operatingMargin:r.financials?.metrics.operatingMargin.value??null,
    revenueGrowth:r.financials?.metrics.revenueGrowth.value??null,
    netMargin:r.financials?.metrics.netMargin.value??null,freeCashFlow:r.financials?.metrics.freeCashFlow.value??null,
+   thesis:r.financials?.thesis??null,
    historyDiagnostics:historyDiagnostics[r.ticker]??null,
    reportedDebtFinancing:r.financials?.debtFinancing??null,
    operatingValuationAnchors:r.financials?.historicalAssumptionAnchors.status==="PARTIAL"?r.financials.historicalAssumptionAnchors.operatingInputs:null,

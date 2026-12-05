@@ -10,6 +10,7 @@ import {deriveHistoricalAssumptionAnchors} from "./historicalAssumptionAnchors";
 import {describeFinancialQuality,compareFinancialQuality,type FinancialQualityInput} from "./financialQuality";
 import {describeIssuerFactors} from "./factorResearch";
 import {summarizeOpportunityDiscovery} from "./opportunityResearch";
+import {buildIssuerResearchThesis} from "./issuerResearchThesis";
 
 const time=z.iso.datetime({precision:3});
 const token=z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/);
@@ -65,7 +66,7 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
     const metrics=calculateAnnualMetrics(e.current,e.prior);
     const profile={cik:e.cik,industry:e.industry,accountingBasis:e.current.accountingBasis,reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,observedAt:e.observedAt,revisionIds:e.revisionIds,metrics};
     profiles.push(profile);
-    rows.push({...base,status:classify(metrics),financials:{scope:e.scope,industry:e.industry,capital:e.capital,distributions:e.distributions,debtFinancing:describeReportedDebtFinancing(e.debtFinancing,e.observedAt,options.approvedRightsPolicyIds),capitalReconciliation:e.capital?reconcileReportedCapital(e.capital):null,historicalAssumptionAnchors:deriveHistoricalAssumptionAnchors(e,e.observedAt,options.approvedRightsPolicyIds),quality:describeFinancialQuality(metrics),factors:describeIssuerFactors(profile,e.observedAt,options.approvedRightsPolicyIds),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
+    rows.push({...base,status:classify(metrics),financials:{scope:e.scope,industry:e.industry,capital:e.capital,distributions:e.distributions,debtFinancing:describeReportedDebtFinancing(e.debtFinancing,e.observedAt,options.approvedRightsPolicyIds),capitalReconciliation:e.capital?reconcileReportedCapital(e.capital):null,historicalAssumptionAnchors:deriveHistoricalAssumptionAnchors(e,e.observedAt,options.approvedRightsPolicyIds),thesis:buildIssuerResearchThesis(e,e.observedAt,options.approvedRightsPolicyIds),quality:describeFinancialQuality(metrics),factors:describeIssuerFactors(profile,e.observedAt,options.approvedRightsPolicyIds),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
      observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics}});
    }catch{
     rows.push({...base,status:"FINANCIAL_EVIDENCE_UNAVAILABLE" as const,financials:null});

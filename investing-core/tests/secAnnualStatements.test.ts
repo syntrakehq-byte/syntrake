@@ -251,3 +251,32 @@ test("reported financing burden preserves separate interest tags and dated debt 
  const c=describeReportedDebtFinancing(build({...g,InterestExpense:unit(fact(45,"2025-01-01"),fact(46,"2025-01-01"))}).debtFinancing,observedAt,[SEC_ANNUAL_POLICY]);
  if(c.status==="PARTIAL"){assert.equal(c.periods[0].reported.interestExpense.status,"CONFLICT");assert.equal(c.periods[0].interestExpenseToAverageReportedLongTermDebtBps,null);}else assert.fail("expected partial");
 });
+
+import {buildIssuerResearchThesis} from "../intelligence/issuerResearchThesis";
+test("issuer thesis preserves contradictory net income, missing leverage and evidence lineage",()=>{
+ const e=normalizeSecIssuerAnnualResearch(company(),filings,mapping.cik,observedAt);
+ const t=buildIssuerResearchThesis(e,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(t.status,"RESEARCH_THESIS");
+ assert.equal(t.hypothesis,"FUNDAMENTAL_CONCERNS_REQUIRE_REVIEW");
+ assert.equal(t.decision,"ABSTAIN");assert.equal(t.orders,null);assert.equal(t.intrinsicValue,null);
+ assert.equal(t.observations.find(x=>x.metric==="netMargin")?.evidence,"CONTRADICTS_HYPOTHESIS");
+ assert.equal(t.observations.find(x=>x.metric==="revenueGrowth")?.evidence,"SUPPORTS_HYPOTHESIS");
+ assert.equal(t.observations.find(x=>x.metric==="revenueGrowth")?.sourceRevisions.length,2);
+ assert.ok(t.criticalFindings.some(x=>x.code==="NET_DEBT_NOT_ESTABLISHED"));
+ assert.equal(t.reviewTriggers.length,4);
+ assert.equal(buildIssuerResearchThesis(e,observedAt,[]).status,"UNAVAILABLE");
+ assert.equal(buildIssuerResearchThesis(e,"2026-12-05T00:00:00.000Z",[SEC_ANNUAL_POLICY]).status,"UNAVAILABLE");
+ assert.equal(buildIssuerResearchThesis({...e,annualHistory:e.annualHistory.map((x,i)=>i===0?{...x,facts:{...x.facts,revenue:"2000"}}:x)},observedAt,[SEC_ANNUAL_POLICY]).status,"UNAVAILABLE");
+});
+test("profitable growth remains a research thesis, missing income and revenue stay unknown",()=>{
+ const x=company(),g=x.facts["us-gaap"];
+ const positive=normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":{...g,NetIncomeLoss:unit(fact(100,"2025-01-01"))}}},filings,mapping.cik,observedAt);
+ const t=buildIssuerResearchThesis(positive,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(t.status,"RESEARCH_THESIS");
+ assert.equal(t.hypothesis,"PROFITABLE_GROWTH_CASH_GENERATION_REQUIRES_VALUATION");
+ assert.equal(t.decision,"ABSTAIN");
+ const missing=normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":{...g,NetIncomeLoss:unit(fact(100,"2025-01-01"),fact(101,"2025-01-01"))}}},filings,mapping.cik,observedAt);
+ const m=buildIssuerResearchThesis(missing,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(m.status,"RESEARCH_THESIS");assert.equal(m.hypothesis,"INSUFFICIENT_FUNDAMENTAL_EVIDENCE");
+ assert.equal(m.observations.find(o=>o.metric==="netMargin")?.value,null);
+});

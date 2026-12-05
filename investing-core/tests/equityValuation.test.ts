@@ -90,3 +90,17 @@ test("canonical orchestration retains relative metrics when assumptions are miss
  assert.equal(r.relative.status,"PARTIAL");assert.equal(r.investmentEligibility,"UNAVAILABLE");assert.equal(r.investmentRanking,null);
  assert.equal(r.allocation,null);assert.ok(r.blockers.includes("FORECAST_CALIBRATION_UNVERIFIED"));
 });
+
+test("reverse DCF uses the same canonical price, capital and annual evidence in opportunity orchestration",()=>{
+ const assumptionEvidence=envelope({issuerId,currency:"USD",baseRevisionId:"annual",modelScope:"NONFINANCIAL_OPERATING_ENTERPRISE",
+ modelSuitabilityEvidenceId:"fixture-model",method:"REVENUE_EBIT_TAX_NET_REINVESTMENT_V1",
+ scenarios:["CONSERVATIVE","CENTRAL","OPTIMISTIC"].map((name,i)=>({name,assumptionId:"fixture-"+name,rationale:"Synthetic only",
+ waccBps:1000,terminalGrowthBps:0,years:Array.from({length:3},()=>({revenueGrowthBps:0,operatingMarginBps:1000+i*500,effectiveOperatingTaxBps:2000,netReinvestmentBpsOfRevenue:200}))}))},"assumption-fixture","assumptions");
+ const r=evaluateOpportunityResearch({annualEvidence:annual,priorAnnualEvidence:null,assumptionEvidence,capitalEvidence:capital,quoteEvidence:quote,registry,
+ context:{...context,annualPolicyId:"annual-policy",assumptionPolicyId:"assumptions",approvedRightsPolicyIds:["annual-policy","assumptions","capital-policy","quote-policy"]},sensitivityGrid:{waccOffsetsBps:[-100,0,100],terminalGrowthOffsetsBps:[-100,0,100]}});
+ assert.equal(r.status,"PARTIAL");
+ assert.equal(r.reverseDcf?.status,"CONDITIONAL_BRACKET");
+ assert.equal(r.reverseDcf.targetEnterpriseValue,"850.000000");
+ assert.ok(r.reverseDcf.bracket.upperGrowthBps<0);
+ assert.equal(r.investmentRanking,null);assert.equal(r.investmentEligibility,"UNAVAILABLE");
+});
