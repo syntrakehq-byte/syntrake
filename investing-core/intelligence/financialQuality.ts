@@ -24,7 +24,7 @@ export function describeFinancialQuality(metrics:ReturnType<typeof calculateAnnu
   netDebtAvailable:m.netDebt.value!==null,
   limitations:["ANNUAL_SNAPSHOT_ONLY","NO_LEVERAGE_OR_SOLVENCY_CONCLUSION","NO_VALUATION","NO_INVESTMENT_RANKING"] as const};
 }
-function accept(input:unknown,asOf:string):FinancialQualityInput|null{
+export function acceptFinancialQualityProfile(input:unknown,asOf:string):FinancialQualityInput|null{
  const parsed=profileSchema.safeParse(input);
  if(!parsed.success)return null;
  const x=parsed.data,age=Date.parse(asOf)-Date.parse(x.observedAt),annualAge=(Date.parse(asOf.slice(0,10))-Date.parse(x.periodEnd))/86400000;
@@ -41,7 +41,7 @@ export function compareFinancialQuality(left:unknown,right:unknown,asOf:string){
  time.parse(asOf);
  const base={scope:"RESEARCH_ONLY" as const,authority:"NONE" as const,investmentRanking:null};
  const refuse=(reason:string)=>({...base,status:"NOT_COMPARABLE" as const,reason,dimensions:null,relationship:null});
- const a=accept(left,asOf),b=accept(right,asOf);
+ const a=acceptFinancialQualityProfile(left,asOf),b=acceptFinancialQualityProfile(right,asOf);
  if(!a||!b)return refuse("EVIDENCE_INVALID_OR_STALE");
  if(a.cik===b.cik)return refuse("SAME_ISSUER");
  if(!a.industry||!b.industry)return refuse("INDUSTRY_UNAVAILABLE");
