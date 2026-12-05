@@ -4,6 +4,7 @@ import {readOpenFigiEvidence} from "../../market-data-core/openFigiEvidence";
 import type {SecIssuerSnapshot} from "../../market-data-core/secIssuerCatalog";
 import {readSecIssuerAnnualResearch,SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
 import {calculateAnnualMetrics} from "./fundamentalAnalysis";
+import {reconcileReportedCapital} from "./capitalReconciliation";
 import {describeFinancialQuality,compareFinancialQuality,type FinancialQualityInput} from "./financialQuality";
 
 const time=z.iso.datetime({precision:3});
@@ -54,7 +55,7 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
     }
     const metrics=calculateAnnualMetrics(e.current,e.prior);
     profiles.push({cik:e.cik,industry:e.industry,accountingBasis:e.current.accountingBasis,reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,observedAt:e.observedAt,revisionIds:e.revisionIds,metrics});
-    rows.push({...base,status:classify(metrics),financials:{scope:e.scope,industry:e.industry,capital:e.capital,quality:describeFinancialQuality(metrics),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
+    rows.push({...base,status:classify(metrics),financials:{scope:e.scope,industry:e.industry,capital:e.capital,capitalReconciliation:e.capital?reconcileReportedCapital(e.capital):null,quality:describeFinancialQuality(metrics),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
      observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics}});
    }catch{
     rows.push({...base,status:"FINANCIAL_EVIDENCE_UNAVAILABLE" as const,financials:null});
