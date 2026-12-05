@@ -280,3 +280,24 @@ test("profitable growth remains a research thesis, missing income and revenue st
  assert.equal(m.status,"RESEARCH_THESIS");assert.equal(m.hypothesis,"INSUFFICIENT_FUNDAMENTAL_EVIDENCE");
  assert.equal(m.observations.find(o=>o.metric==="netMargin")?.value,null);
 });
+
+import {prioritizeIssuerResearch} from "../intelligence/issuerResearchQueue";
+test("prioritize real-fact research work without investment ranking, reject tampered or cross-issuer thesis",()=>{
+ const e=normalizeSecIssuerAnnualResearch(company(),filings,mapping.cik,observedAt);
+ const t=buildIssuerResearchThesis(e,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(t.status,"RESEARCH_THESIS");
+ const row={ticker:"AAA",cik:e.cik,financials:{observedAt,revisionIds:e.revisionIds,thesis:t}};
+ const source={secHash:"a".repeat(64),nasdaqHash:"b".repeat(64)};
+ const missing={ticker:"BBB",cik:"0000000001",financials:null};
+ const q=prioritizeIssuerResearch([missing,row],observedAt,source);
+ assert.equal(q.status,"RESEARCH_QUEUE");
+ assert.equal(q.queue[0].stage,"CRITICAL_REVIEW");assert.equal(q.queue[1].stage,"EVIDENCE_COLLECTION");assert.equal(q.investmentRanking,null);
+ assert.equal(q.eligibleCount,0);assert.ok(q.queue.every(x=>x.decision==="ABSTAIN"));
+ const stale=prioritizeIssuerResearch([row],"2026-12-04T20:06:00.000Z",source);
+ assert.equal(stale.status,"RESEARCH_QUEUE");assert.equal(stale.queue[0].stage,"EVIDENCE_COLLECTION");
+ const wrong=prioritizeIssuerResearch([{...row,cik:"0000000002"}],observedAt,source);
+ assert.equal(wrong.status,"RESEARCH_QUEUE");assert.equal(wrong.queue[0].reason,"THESIS_LINEAGE_OR_FRESHNESS_INVALID");
+ const tampered=prioritizeIssuerResearch([{...row,financials:{...row.financials,thesis:{...t,criticalFindings:[]}}}],observedAt,source);
+ assert.equal(tampered.status,"RESEARCH_QUEUE");assert.equal(tampered.queue[0].stage,"EVIDENCE_COLLECTION");
+ assert.equal(prioritizeIssuerResearch([row,row],observedAt,source).status,"UNAVAILABLE");
+});
