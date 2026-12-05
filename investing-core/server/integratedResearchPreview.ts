@@ -4,6 +4,7 @@ import {readSecIssuerCatalog} from "../../market-data-core/secIssuerCatalog";
 import {readNasdaqDirectory} from "../../market-data-core/nasdaqResearchUniverse";
 import {SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
 import {OPENFIGI_POLICY} from "../../market-data-core/openFigiEvidence";
+import {PUBLIC_IDENTITY_TEST_HINTS,PUBLIC_IDENTITY_TEST_SOURCE} from "../../market-data-core/publicIdentityTestHints";
 import {readEuroAreaMacro,ECB_POLICY,EUROSTAT_POLICY} from "../../market-data-core/euroAreaMacro";
 import {readUsMacroEvidence,BLS_MACRO_POLICY,TREASURY_MACRO_POLICY} from "../../market-data-core/usMacroEvidence";
 import {researchNasdaqIssuerBatch} from "../intelligence/issuerResearch";
@@ -57,7 +58,7 @@ export async function readIntegratedPublicResearch(){
  const issuer=async()=>{
   const userAgent="SYNTRAKE Registry Research security@syntrake.com";
   const [sec,directory]=await Promise.all([readSecIssuerCatalog({userAgent,transport}),readNasdaqDirectory({transport})]);
-  return researchNasdaqIssuerBatch(sec,directory,{tickers:["AAPL","MSFT"],asOf:new Date().toISOString(),userAgent,approvedRightsPolicyIds:RIGHTS,transport});
+  return researchNasdaqIssuerBatch(sec,directory,{tickers:["AAPL","MSFT"],researchIsinHints:PUBLIC_IDENTITY_TEST_HINTS,asOf:new Date().toISOString(),userAgent,approvedRightsPolicyIds:RIGHTS,transport});
  };
  const [issuers,euro,us]=await Promise.all([
   issuer().catch(()=>null),readEuroAreaMacro({approvedRightsPolicyIds:RIGHTS,transport}).catch(()=>null),
@@ -73,7 +74,7 @@ export async function readIntegratedPublicResearch(){
    revisions:r.financials?.revisionIds??[],operatingMargin:r.financials?.metrics.operatingMargin.value??null,
    revenueGrowth:r.financials?.metrics.revenueGrowth.value??null,
    netMargin:r.financials?.metrics.netMargin.value??null,freeCashFlow:r.financials?.metrics.freeCashFlow.value??null,
-   currency:r.financials?.reportingCurrency??null}))??null,
+   currency:r.financials?.reportingCurrency??null,identityCorroboration:r.identityCorroboration?{status:r.identityCorroboration.status,source:PUBLIC_IDENTITY_TEST_SOURCE,revisionId:r.identityCorroboration.status==="CORROBORATED_RESEARCH"?r.identityCorroboration.revisionId:null}:null}))??null,
   macro:{euroArea:ea,us:usa},meta:readiness?{status:readiness.status,revisionId:readiness.revisionId,
    methods:readiness.portfolioMethods.map(m=>({method:m.method,runtimeEligibility:m.runtimeEligibility})),
    blockers:readiness.blockers}:null,
