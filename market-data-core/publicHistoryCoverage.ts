@@ -1,6 +1,7 @@
 import {z} from "zod";
 import type {DynamicMarketCandidate,DynamicMarketHistory} from "./dynamicMarketGateway";
 import {resolvePublicSampleListing} from "./publicSampleMarketQuote";
+import {compareNasdaqPublishedSchedule} from "./nasdaqPublishedSessionSchedule";
 import {readIssuerActionDates,ISSUER_ACTION_RESEARCH_POLICY} from "./issuerActionDates";
 
 type Core={discover(query:string):Promise<readonly DynamicMarketCandidate[]>;readHistory(selected:Omit<DynamicMarketCandidate,"token">,startDate:string,endDate:string):Promise<DynamicMarketHistory>};
@@ -35,10 +36,11 @@ export async function probePublicHistoryCoverage(raw:unknown,issuerName:string,c
  (i>0&&b.marketDate<=v.candles[i-1].marketDate)||atoms(b.low)>atoms(b.high)||atoms(b.open)<atoms(b.low)||atoms(b.open)>atoms(b.high)||atoms(b.close)<atoms(b.low)||atoms(b.close)>atoms(b.high)))return fail("HISTORICAL_PRICES_INVALID");
  const dates=v.candles.map(b=>b.marketDate),set=new Set(dates);
  const first=dates[0],last=dates.at(-1)!;
+ const publishedSchedule=compareNasdaqPublishedSchedule({mic:v.mic,startDate,endDate,observedAt:end,dates});
  const gap=dates.slice(1).reduce((max,d,i)=>Math.max(max,days(d,dates[i])),0);
  const prices={provider:v.provider,startDate,endDate,observedAt:v.observedAt,source:v.source,providerCalls:v.providerCalls,firstSession:first,lastSession:last,
  candles:dates.length,maximumCalendarGapDays:gap,weekdayOnly:dates.every(d=>![0,6].includes(new Date(d+"T00:00:00Z").getUTCDay())),
- meetsPreliminarySample:dates.length>=121&&days(first,startDate)<=7&&days(endDate,last)<=7&&gap<=7,sessionCoverage:"UNVERIFIED" as const,adjustmentRequested:v.adjustment};
+ meetsPreliminarySample:dates.length>=121&&days(first,startDate)<=7&&days(endDate,last)<=7&&gap<=7,sessionCoverage:"UNVERIFIED" as const,publishedSchedule,adjustmentRequested:v.adjustment};
  const a=await readIssuerActionDates(e.ticker,{approvedRightsPolicyIds:options.approvedRightsPolicyIds,clock,...(options.transport?{transport:options.transport}:{})});
  const actions=a.status==="PARTIAL"&&a.cik===e.issuerCik?(()=>{
   const relevant=a.events.filter(r=>r.exDate!==null?r.exDate>=startDate&&r.exDate<=endDate:r.recordDate>=startDate&&r.recordDate<=endDate);
@@ -47,7 +49,7 @@ export async function probePublicHistoryCoverage(raw:unknown,issuerName:string,c
    disclosedEventsInWindow:relevant.length,missingExplicitExDate:relevant.length-known.length,
    explicitExDatesInReturnedSessions:known.filter(r=>set.has(r.exDate!)).length,explicitExDatesOutsideReturnedSessions:known.filter(r=>!set.has(r.exDate!)).length,coverage:"UNVERIFIED" as const};
  })():{status:"UNAVAILABLE" as const,reason:a.status==="PARTIAL"?"ISSUER_IDENTITY_CONTRADICTION":a.reason,coverage:"UNVERIFIED" as const};
- return {status:"PARTIAL_RESEARCH" as const,authority:"NONE" as const,reason:null,ticker:e.ticker,identityRevisionId:e.revisionId,
+ return {status:"PARTIAL_RESEARCH" as const,authority:"NONE" as const,reason:null,ticker:e.ticker,identityRevisionId:e.revisionId,nameMatchMethod:resolved.nameMatchMethod,
  history:prices,actions,totalReturn:null,beta:null,
  blockers:["CANONICAL_LISTING_UNVERIFIED","COMPLETE_EXCHANGE_CALENDAR_REQUIRED","CORPORATE_ACTION_COVERAGE_UNVERIFIED","BENCHMARK_TOTAL_RETURN_REQUIRED"]};
 }

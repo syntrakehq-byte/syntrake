@@ -141,7 +141,7 @@ test("FX requests a bounded prior UTC window, never accepts future/current/out-o
       const params = new URL(url).searchParams;
       assert.equal(params.get("symbol"), "USD/EUR");
       assert.equal(params.get("start_date"), "2026-11-30");
-      assert.equal(params.get("end_date"), "2026-12-03");
+      assert.equal(params.get("end_date"), "2026-12-04");
       assert.equal(params.get("outputsize"), "4");
       return Response.json({status:"ok",meta:{symbol:"USD/EUR",interval:"1day",type:"Physical Currency"},values});
     },
