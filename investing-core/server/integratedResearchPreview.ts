@@ -6,6 +6,8 @@ import {SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
 import {OPENFIGI_POLICY} from "../../market-data-core/openFigiEvidence";
 import {PUBLIC_IDENTITY_TEST_HINTS,PUBLIC_IDENTITY_TEST_SOURCE} from "../../market-data-core/publicIdentityTestHints";
 import {readPublicSampleMarketQuote} from "../../market-data-core/publicSampleMarketQuote";
+import {probePublicHistoryCoverage} from "../../market-data-core/publicHistoryCoverage";
+import {ISSUER_ACTION_RESEARCH_POLICY} from "../../market-data-core/issuerActionDates";
 import {readEuroAreaMacro,ECB_POLICY,EUROSTAT_POLICY} from "../../market-data-core/euroAreaMacro";
 import {readUsMacroEvidence,BLS_MACRO_POLICY,TREASURY_MACRO_POLICY} from "../../market-data-core/usMacroEvidence";
 import {researchNasdaqIssuerBatch} from "../intelligence/issuerResearch";
@@ -57,7 +59,7 @@ const RIGHTS=[SEC_ANNUAL_POLICY,OPENFIGI_POLICY,ECB_POLICY,EUROSTAT_POLICY,BLS_M
  * The rights listed are the existing research-only adapters' policies. This
  * function is invoked only on the exact approved isolated Preview, not public
  * production. A shared deadline preserves partial results on provider failure. */
-export async function readIntegratedPublicResearch(core?:Parameters<typeof readPublicSampleMarketQuote>[2]){
+export async function readIntegratedPublicResearch(core?:Parameters<typeof readPublicSampleMarketQuote>[2],historyProbe?:Parameters<typeof probePublicHistoryCoverage>[2]){
  const deadline=AbortSignal.timeout(45000);
  const transport:typeof fetch=(url,init)=>fetch(url,{...init,signal:init?.signal?AbortSignal.any([deadline,init.signal]):deadline});
  const issuer=async()=>{
@@ -73,6 +75,8 @@ export async function readIntegratedPublicResearch(core?:Parameters<typeof readP
  ]);
  const sampleQuotes:Record<string,Awaited<ReturnType<typeof readPublicSampleMarketQuote>>>={};
  if(core&&issuers)for(const r of issuers.rows){sampleQuotes[r.ticker]=await readPublicSampleMarketQuote(r.identityCorroboration,r.identityEvidence.secName,core);}
+ const historyDiagnostics:Record<string,Awaited<ReturnType<typeof probePublicHistoryCoverage>>>={};
+ if(historyProbe&&issuers)for(const r of issuers.rows){historyDiagnostics[r.ticker]=await probePublicHistoryCoverage(r.identityCorroboration,r.identityEvidence.secName,historyProbe,{approvedRightsPolicyIds:[ISSUER_ACTION_RESEARCH_POLICY],transport});}
  const completedAt=new Date().toISOString();
  const ea=euro?describeEuroAreaMacro(euro.evidence,completedAt,RIGHTS):null;
  const usa=us?describeUsMacro(us.evidence,completedAt,RIGHTS):null;
@@ -83,6 +87,7 @@ export async function readIntegratedPublicResearch(core?:Parameters<typeof readP
    revisions:r.financials?.revisionIds??[],operatingMargin:r.financials?.metrics.operatingMargin.value??null,
    revenueGrowth:r.financials?.metrics.revenueGrowth.value??null,
    netMargin:r.financials?.metrics.netMargin.value??null,freeCashFlow:r.financials?.metrics.freeCashFlow.value??null,
+   historyDiagnostics:historyDiagnostics[r.ticker]??null,
    reportedDebtFinancing:r.financials?.debtFinancing??null,
    operatingValuationAnchors:r.financials?.historicalAssumptionAnchors.status==="PARTIAL"?r.financials.historicalAssumptionAnchors.operatingInputs:null,
    currency:r.financials?.reportingCurrency??null,indicativeQuote:sampleQuotes[r.ticker]??null,identityCorroboration:r.identityCorroboration?{status:r.identityCorroboration.status,source:PUBLIC_IDENTITY_TEST_SOURCE,revisionId:r.identityCorroboration.status==="CORROBORATED_RESEARCH"?r.identityCorroboration.revisionId:null}:null}))??null,

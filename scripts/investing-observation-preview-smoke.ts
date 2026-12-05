@@ -142,9 +142,11 @@ async function main() {
   // vendor payloads, identifiers for private holdings, or credentials. A missing
   // exact venue/quote remains an explicit partial result, not a build success claim.
   stage="public-quote-evidence";
-  const research=await readIntegratedPublicResearch(createDynamicMarketGateway({env}));
+  const researchCore=createDynamicMarketGateway({env});
+  const research=await readIntegratedPublicResearch(researchCore,researchCore);
   const rows=research.issuers?.map(r=>({ticker:r.ticker,identity:r.identityCorroboration?.status??"UNAVAILABLE",quote:r.indicativeQuote?.status??"UNAVAILABLE",reason:r.indicativeQuote?.reason??null,marketDate:r.indicativeQuote?.quote?.marketDate??null}))??[];
   console.log("IC13_PREVIEW_PUBLIC_QUOTE_EVIDENCE",JSON.stringify({rows,available:rows.filter(r=>r.quote==="INDICATIVE_RESEARCH_QUOTE").length,authority:"NONE"}));
+  console.log("IC15_PREVIEW_HISTORY_COVERAGE",JSON.stringify(research.issuers?.map(r=>({ticker:r.ticker,diagnostic:r.historyDiagnostics}))??[]));
 
 }
 main().catch((error: unknown) => {
