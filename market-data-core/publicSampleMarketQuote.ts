@@ -2,6 +2,7 @@ import {z} from "zod";
 import type {DynamicMarketCandidate} from "./dynamicMarketGateway";
 import {readMarketDataForCoreConsumer,type MarketConsumerReader} from "./consumerMarketService";
 import {validIsin} from "./openFigiEvidence";
+import {compareCorroboratedCommonStockNames} from "./corroboratedCommonStockNames";
 import {PUBLIC_IDENTITY_TEST_HINTS} from "./publicIdentityTestHints";
 type Core=MarketConsumerReader&{discover(query:string):Promise<readonly DynamicMarketCandidate[]>};
 const time=z.iso.datetime({precision:3}),hex=z.string().regex(/^[a-f0-9]{64}$/);
@@ -14,7 +15,6 @@ const qSchema=z.object({status:z.literal("AVAILABLE"),kind:z.literal("EQUITY"),s
  price:z.string().regex(/^(?:0|[1-9]\d{0,17})(?:\.\d{1,12})?$/).refine(x=>/[1-9]/.test(x)),
  marketDate:z.iso.date(),observedAt:time,exchangeTimezone:z.string().min(1).max(100)});
 const fail=(reason:string)=>({status:"UNAVAILABLE" as const,reason,authority:"NONE" as const,quote:null,canonicalInstrumentId:null,canonicalListingId:null});
-const name=(s:string)=>s.toUpperCase().replace(/[^A-Z0-9]+/g," ").trim().replace(/\s+/g," ").replace(/ CORPORATION$/," CORP").replace(/ INCORPORATED$/," INC");
 /** Authenticated personal-read diagnostic for fixed PUBLIC test sample only.
  * Never use user holdings, never create aliases, never persist vendor data.
  * The caller uses the existing exact-SHA Market Core gate. A matching vendor
@@ -30,8 +30,11 @@ export async function resolvePublicSampleListing(raw:unknown,issuerName:string,c
  const matches=candidates.filter(c=>c.symbol===e.ticker&&c.mic===e.requestedMic&&c.currency===e.currency&&c.kind==="EQUITY");
  if(matches.length!==1)return fail(matches.length?"PROVIDER_LISTING_AMBIGUOUS":"PROVIDER_EXACT_MIC_UNAVAILABLE");
  const c=matches[0];
- if(name(c.name)!==name(issuerName))return fail("PROVIDER_NAME_CONTRADICTION");
- return {status:"MATCHED_RESEARCH_LISTING" as const,identity:e,selection:{kind:c.kind,symbol:c.symbol,mic:c.mic,currency:c.currency,name:c.name}};
+ const comparison=compareCorroboratedCommonStockNames(issuerName,c.name);
+ if(comparison.status!=="SUPPORTING_MATCH")return fail("PROVIDER_NAME_CONTRADICTION");
+ const completed=clock().toISOString();
+ if(completed<start||Date.parse(completed)-Date.parse(e.observedAt)>300000)return fail("IDENTITY_CORROBORATION_STALE");
+ return {status:"MATCHED_RESEARCH_LISTING" as const,identity:e,nameMatchMethod:comparison.method,selection:{kind:c.kind,symbol:c.symbol,mic:c.mic,currency:c.currency,name:c.name}};
 }
 
 export async function readPublicSampleMarketQuote(raw:unknown,issuerName:string,core:Core,clock=()=>new Date()){
@@ -51,7 +54,7 @@ export async function readPublicSampleMarketQuote(raw:unknown,issuerName:string,
   if(v.symbol!==e.ticker||v.observedAt>end||end<start||Date.parse(end)-Date.parse(start)>300000||
     Date.parse(end)-Date.parse(v.observedAt)>300000||localAge<1||localAge>4)return fail("DAILY_CLOSE_INVALID");
  }catch{return fail("DAILY_CLOSE_INVALID");}
- return {status:"INDICATIVE_RESEARCH_QUOTE" as const,reason:null,authority:"NONE" as const,identityRevisionId:e.revisionId,
+ return {status:"INDICATIVE_RESEARCH_QUOTE" as const,reason:null,authority:"NONE" as const,identityRevisionId:e.revisionId,nameMatchMethod:resolved.nameMatchMethod,
   quote:{ticker:v.symbol,mic:v.mic,currency:v.currency,price:v.price,marketDate:v.marketDate,observedAt:v.observedAt,
    provider:v.provider,priceType:v.priceType},canonicalInstrumentId:null,canonicalListingId:null,
   limitations:["PUBLIC_SAMPLE_NOT_HOLDING","PROVIDER_DESCRIPTION_NOT_CANONICAL_ALIAS","NO_PERSISTENCE","NO_VALUATION_OR_EXECUTION_AUTHORITY"]};

@@ -17,6 +17,7 @@ test("bounded history probe provides coverage metadata without output prices or 
  assert.equal(r.status,"PARTIAL_RESEARCH");if(r.status!=="PARTIAL_RESEARCH")return;
  assert.equal(r.history.candles,dates.length);assert.equal(r.history.meetsPreliminarySample,true);
  assert.equal(r.history.sessionCoverage,"UNVERIFIED");assert.equal(r.actions.status,"UNAVAILABLE");
+ assert.equal(r.history.publishedSchedule.status,"DIFFERENCES_FOUND");
  assert.equal(r.totalReturn,null);assert.equal(r.beta,null);assert.equal("prices" in r.history,false);
  assert.equal(calls,1);
 });
@@ -33,4 +34,36 @@ test("issuer disclosures retain missing ex-date, not substituted with record dat
  const r=await probePublicHistoryCoverage(evidence,"Apple Inc",core,{...options,approvedRightsPolicyIds:[ISSUER_ACTION_RESEARCH_POLICY],transport:async()=>new Response(html)});
  assert.equal(r.status,"PARTIAL_RESEARCH");if(r.status!=="PARTIAL_RESEARCH"||r.actions.status!=="PARTIAL")return assert.fail("expected partial disclosure");
  assert.equal(r.actions.missingExplicitExDate,1);assert.equal(r.actions.explicitExDatesInReturnedSessions,0);assert.equal(r.actions.coverage,"UNVERIFIED");assert.equal(r.totalReturn,null);
+});
+
+import {compareCorroboratedCommonStockNames} from "../../market-data-core/corroboratedCommonStockNames";
+import {compareNasdaqPublishedSchedule} from "../../market-data-core/nasdaqPublishedSessionSchedule";
+test("general display-name normalization preserves share classes, distinct issuers and legal-form conflicts",()=>{
+ for(const [a,b] of [["Microsoft Corporation","Microsoft"],["Microsoft Corporation","Microsoft Corp."],["Acme Incorporated","ACME INC - Common Stock"],["Example Holdings Inc","Example Holdings Inc (Common Stock)"],["NVIDIA Corporation","NVIDIA CORP"]]){
+  assert.equal(compareCorroboratedCommonStockNames(a,b).status,"SUPPORTING_MATCH");
+ }
+ for(const [a,b] of [["Microsoft Corporation","Microsoft Holdings"],["Acme Inc","Acme Corp"],["Acme Inc","Acme Inc Class A"],["Acme Inc","Acme Inc ADR"],["AB Inc","AB"],["A&B Inc","A B Inc"],["Example Corp","Example Corp Preferred"]]){
+  assert.equal(compareCorroboratedCommonStockNames(a,b).status,"CONTRADICTION");
+ }
+});
+test("same exact public identity permits omitted legal suffix but never ticker/MIC or name contradiction",async()=>{
+ const r=await probePublicHistoryCoverage(evidence,"Apple Inc",{...core,discover:async()=>[{...candidate,name:"Apple"}]},options);
+ assert.equal(r.status,"PARTIAL_RESEARCH");if(r.status==="PARTIAL_RESEARCH")assert.equal(r.nameMatchMethod,"LEGAL_SUFFIX_OMITTED");
+ const before=calls;
+ assert.equal((await probePublicHistoryCoverage(evidence,"Apple Inc",{...core,discover:async()=>[{...candidate,name:"Apple Holdings"}]},options)).status,"UNAVAILABLE");
+ assert.equal(calls,before);
+});
+test("dated Nasdaq schedule counts early closes, identifies missing last session and rejects extrapolation",()=>{
+ const c={mic:"XNGS",startDate:"2025-12-05",endDate:"2026-12-04",observedAt:at};
+ const closed=new Set(["2025-12-25","2026-01-01","2026-01-19","2026-02-16","2026-04-03","2026-05-25","2026-06-19","2026-07-03","2026-09-07","2026-11-26"]);
+ const expected=dates.filter(d=>!closed.has(d));
+ assert.equal(expected.length,251);
+ const full=compareNasdaqPublishedSchedule({...c,dates:expected});
+ assert.equal(full.status,"MATCHES_PUBLISHED_SCHEDULE");
+ if(full.status==="UNAVAILABLE")return assert.fail("schedule unavailable");
+ assert.equal(full.expectedSessions,251);assert.equal(full.actualSessionCoverage,null);
+ assert.deepEqual(full.earlyCloseDates,["2025-12-24","2026-11-27"]);
+ const gap=compareNasdaqPublishedSchedule({...c,dates:expected.slice(0,-1)});
+ assert.equal(gap.status,"DIFFERENCES_FOUND");if(gap.status!=="UNAVAILABLE"){assert.deepEqual(gap.missingDates,["2026-12-04"]);assert.deepEqual(gap.unexpectedDates,[]);}
+ for(const bad of [{...c,mic:"XNYS"},{...c,startDate:"2025-11-30"},{...c,endDate:"2027-01-01"},{...c,observedAt:"2026-12-04T15:00:00.000Z"}])assert.equal(compareNasdaqPublishedSchedule({...bad,dates:expected}).status,"UNAVAILABLE");
 });

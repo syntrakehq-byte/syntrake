@@ -217,7 +217,12 @@ export async function fetchDailySeries(input: Readonly<{
   url.searchParams.set("adjust", "none"); // Explicit to prevent implicit corporate-action rewrites.
   if (hasRange) {
     url.searchParams.set("start_date", input.startDate!);
-    url.searchParams.set("end_date", input.endDate!);
+    // Public Market Core contract is inclusive; Twelve Data's daily historical
+    // end_date is exclusive (provider support examples omit that date).
+    // https://support.twelvedata.com/en/articles/5656039-how-to-get-historical-prices
+    const exclusiveEnd = new Date(Date.parse(input.endDate! + "T00:00:00Z") + 86400000).toISOString().slice(0,10);
+    if (!validDate(exclusiveEnd)) throw new MarketDataError("INVALID_REQUEST");
+    url.searchParams.set("end_date", exclusiveEnd);
   }
   if (instrument.mic) url.searchParams.set("mic_code", instrument.mic);
 
