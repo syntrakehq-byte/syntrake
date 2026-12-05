@@ -54,7 +54,7 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
     }
     const metrics=calculateAnnualMetrics(e.current,e.prior);
     profiles.push({cik:e.cik,industry:e.industry,accountingBasis:e.current.accountingBasis,reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,observedAt:e.observedAt,revisionIds:e.revisionIds,metrics});
-    rows.push({...base,status:classify(metrics),financials:{scope:e.scope,industry:e.industry,quality:describeFinancialQuality(metrics),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
+    rows.push({...base,status:classify(metrics),financials:{scope:e.scope,industry:e.industry,capital:e.capital,quality:describeFinancialQuality(metrics),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
      observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics}});
    }catch{
     rows.push({...base,status:"FINANCIAL_EVIDENCE_UNAVAILABLE" as const,financials:null});
