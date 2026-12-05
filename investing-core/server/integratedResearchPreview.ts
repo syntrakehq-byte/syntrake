@@ -92,6 +92,7 @@ export async function readIntegratedPublicResearch(core?:Parameters<typeof readP
    reportedDebtFinancing:r.financials?.debtFinancing??null,
    operatingValuationAnchors:r.financials?.historicalAssumptionAnchors.status==="PARTIAL"?r.financials.historicalAssumptionAnchors.operatingInputs:null,
    currency:r.financials?.reportingCurrency??null,indicativeQuote:sampleQuotes[r.ticker]??null,identityCorroboration:r.identityCorroboration?{status:r.identityCorroboration.status,source:PUBLIC_IDENTITY_TEST_SOURCE,revisionId:r.identityCorroboration.status==="CORROBORATED_RESEARCH"?r.identityCorroboration.revisionId:null}:null}))??null,
+  researchQueue:issuers?.researchQueue??null,
   costOfCapitalEvidence:assessCostOfCapitalEvidence(erp,completedAt,[IMPLIED_ERP_RESEARCH_POLICY]),
   macro:{euroArea:ea,us:usa,longHorizon:describeLongHorizonValuationContext(spf,us?.evidence??[],completedAt,RIGHTS)},meta:readiness?{status:readiness.status,revisionId:readiness.revisionId,
    methods:readiness.portfolioMethods.map(m=>({method:m.method,runtimeEligibility:m.runtimeEligibility})),

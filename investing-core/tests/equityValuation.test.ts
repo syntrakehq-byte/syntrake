@@ -104,3 +104,27 @@ test("reverse DCF uses the same canonical price, capital and annual evidence in 
  assert.ok(r.reverseDcf.bracket.upperGrowthBps<0);
  assert.equal(r.investmentRanking,null);assert.equal(r.investmentEligibility,"UNAVAILABLE");
 });
+
+import {evaluateConditionalDecision} from "../intelligence/conditionalInvestmentDecision";
+test("decision rules distinguish conditional buy, hold and sell while all real actions abstain",()=>{
+ const assumptions=envelope({issuerId,currency:"USD",baseRevisionId:"annual",modelScope:"NONFINANCIAL_OPERATING_ENTERPRISE",
+ modelSuitabilityEvidenceId:"fixture-model",method:"REVENUE_EBIT_TAX_NET_REINVESTMENT_V1",
+ scenarios:["CONSERVATIVE","CENTRAL","OPTIMISTIC"].map((name,i)=>({name,assumptionId:"fixture-"+name,rationale:"Synthetic only",
+ waccBps:1000,terminalGrowthBps:0,years:Array.from({length:3},()=>({revenueGrowthBps:0,operatingMarginBps:1500+i*500,effectiveOperatingTaxBps:2000,netReinvestmentBpsOfRevenue:200}))}))},"assumption-fixture","assumptions");
+ const prior=envelope({...annual.value,periodStart:"2024-01-01",periodEnd:"2024-12-31",revenue:"900"},"prior","annual-policy");
+ const opportunity={annualEvidence:annual,priorAnnualEvidence:prior,assumptionEvidence:assumptions,capitalEvidence:capital,quoteEvidence:quote,registry,
+ context:{...context,annualPolicyId:"annual-policy",assumptionPolicyId:"assumptions",approvedRightsPolicyIds:["annual-policy","assumptions","capital-policy","quote-policy"]},sensitivityGrid:{waccOffsetsBps:[-100,0,100],terminalGrowthOffsetsBps:[-100,0,100]}};
+ const policy={scope:"CONDITIONAL_DECISION_RESEARCH_ONLY",policyRevisionId:"fixture-policy",reviewEvidenceId:"fixture-review",validFrom:"2026-12-01T00:00:00.000Z",validUntil:"2026-12-31T00:00:00.000Z",
+ holdingScenario:"NOT_HELD",minimumConservativeMarginBps:1000,minimumOptimisticOvervaluationBps:1000,maximumTerminalValueFractionBps:9000,maximumScenarioSpreadBps:10000};
+ const atPrice=(price:string,holdingScenario:string)=>evaluateConditionalDecision({opportunity:{...opportunity,quoteEvidence:{...quote,value:{...quote.value,price}}},policy:{...policy,holdingScenario}});
+ for(const [price,holding,action] of [["50","NOT_HELD","BUY_RESEARCH"],["120","HELD","HOLD_RESEARCH"],["220","HELD","SELL_RESEARCH"],["220","NOT_HELD","ABSTAIN"]]){
+  const r=atPrice(price,holding);assert.equal(r.status,"CONDITIONAL_RULE_EVALUATION");assert.equal(r.conditionalAction,action);assert.equal(r.decision,"ABSTAIN");assert.equal(r.orders,null);assert.equal(r.allocation,null);
+ }
+ const fragile=evaluateConditionalDecision({opportunity,policy:{...policy,maximumTerminalValueFractionBps:100}});
+ assert.equal(fragile.conditionalAction,"ABSTAIN");assert.equal(fragile.reason,"MODEL_FRAGILITY_LIMIT_EXCEEDED");
+ assert.equal(evaluateConditionalDecision({opportunity:{...opportunity,capitalEvidence:null},policy}).status,"UNAVAILABLE");
+ assert.equal(evaluateConditionalDecision({opportunity,policy:{...policy,validUntil:asOf}}).status,"UNAVAILABLE");
+ assert.equal(evaluateConditionalDecision({opportunity,policy:null}).status,"UNAVAILABLE");
+ const missing=evaluateConditionalDecision({opportunity:{...opportunity,priorAnnualEvidence:null},policy});
+ assert.equal(missing.conditionalAction,"ABSTAIN");assert.equal(missing.reason,"FUNDAMENTAL_EVIDENCE_INCOMPLETE");
+});
