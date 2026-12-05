@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateCommonEquity } from "../intelligence/equityValuation";
+import { evaluateCommonEquity,evaluateRelativeValuation } from "../intelligence/equityValuation";
 const issuerId="11111111-1111-4111-8111-111111111111",asOf="2026-12-04T20:00:00.000Z";
 const instrumentId="fixture-common",listingId="fixture-listing";
 const registry={instrument:{issuerId,instrumentId,kind:"EQUITY" as const,denominationCurrency:"USD"},
@@ -52,4 +52,21 @@ test("rejects unverified quote identity, expired rights, stale observation, curr
 test("does not claim per-share valuation when the conservative equity is nonpositive",()=>{
   const r=evaluateCommonEquity({...input,capitalEvidence:{...capital,value:{...capital.value,interestBearingDebt:"1000"}}});
   assert.deepEqual(r,{status:"UNAVAILABLE",reason:"NONPOSITIVE_EQUITY",authority:"NONE"});
+});
+
+test("relative valuation reuses complete reviewed capital and current quote without a DCF forecast",()=>{
+ const relative={annualEvidence:annual,capitalEvidence:capital,quoteEvidence:quote,registry,context:{...context,annualPolicyId:"annual-policy"}};
+ const r=evaluateRelativeValuation(relative);assert.equal(r.status,"PARTIAL");if(!("metrics" in r))return;
+ assert.equal(r.dilutedEquityValue,"750.000000");assert.equal(r.estimatedEnterpriseValue,"850.000000");
+ assert.equal(r.metrics.dilutedEquityToReportedNetIncome.value,"7.500000");
+ assert.equal(r.metrics.dilutedEquityToSales.value,"0.750000");
+ assert.equal(r.metrics.estimatedEnterpriseValueToReportedOperatingIncome.value,"4.250000");
+ assert.equal(r.metrics.reportedNetIncomeYieldOnDilutedEquity.value,"0.133333");
+ assert.equal(r.conventionalPE,null);assert.equal(r.conventionalMarketCap,null);assert.equal(r.peerRanking,null);
+ assert.equal(evaluateRelativeValuation({...relative,capitalEvidence:null}).status,"UNAVAILABLE");
+ assert.equal(evaluateRelativeValuation({...relative,quoteEvidence:null}).status,"UNAVAILABLE");
+ const negative=evaluateRelativeValuation({...relative,annualEvidence:{...annual,value:{...annual.value,netIncome:"-100"}}});
+ assert.equal(negative.status,"PARTIAL");if("metrics" in negative){
+ assert.equal(negative.metrics.dilutedEquityToReportedNetIncome.value,null);
+ assert.equal(negative.metrics.reportedNetIncomeYieldOnDilutedEquity.value,"-0.133333");}
 });
