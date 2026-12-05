@@ -116,7 +116,12 @@ async function readJson(url:string,ua:string,transport:Transport):Promise<unknow
 export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submissions:unknown,cik:string,observedAt:string){
   const e=extractAnnualFacts(companyFacts,submissions,cik,observedAt);
   const revision=(facts:AnnualFacts)=>"sha256:"+createHash("sha256").update(JSON.stringify([cik,e.filing.accn,facts])).digest("hex");
-  return {scope:"SEC_ISSUER_RESEARCH" as const,authority:"NONE" as const,cik,observedAt,
+  const submission=obj(submissions),sic=submission.sic,description=submission.sicDescription;
+  // Current SEC-assigned industry classification, never a historical or GICS claim.
+  const industry=typeof sic==="string"&&/^[0-9]{3,4}$/.test(sic)&&Number(sic)>0&&typeof description==="string"&&description.trim().length>0&&description.length<=256
+    ?{system:"SEC_SIC" as const,code:sic.padStart(4,"0"),description:description.trim(),observedAt,sourceUri:"https://data.sec.gov/submissions/CIK"+cik+".json",
+      revisionId:"sha256:"+createHash("sha256").update(JSON.stringify([cik,sic.padStart(4,"0"),description.trim()])).digest("hex")}:null;
+  return {scope:"SEC_ISSUER_RESEARCH" as const,authority:"NONE" as const,cik,observedAt,industry,
     accession:e.filing.accn,filingAcceptedAt:e.filing.acceptedAt,
     sourceUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(cik))+"/"+e.filing.accn.replaceAll("-","")+"/"+e.filing.accn+"-index.htm",
     rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,
