@@ -30,14 +30,14 @@ const hash=(v:unknown)=>"sha256:"+createHash("sha256").update(JSON.stringify(v))
  * The daily constant-weight portfolio is a mathematical rebalancing assumption,
  * not realized account performance, net returns, a forecast or execution approval. */
 export function assessConditionalPortfolioRisk(input:{
- construction:Construction;series:readonly HistoryInput[];context:unknown
+ construction:Construction;series:readonly HistoryInput[];context:unknown;candidateWeights?:unknown
 }){
  const parsed=contextSchema.safeParse(input.context);
  if(!parsed.success)return unavailable("RISK_CONTEXT_INVALID");
  const c=parsed.data;
  if(c.asOf>c.observedAt||c.startDate>=c.endDate||c.endDate>=c.asOf.slice(0,10)||
  dayDiff(c.endDate,c.startDate)>1460||dayDiff(c.asOf.slice(0,10),c.endDate)>7)return unavailable("RISK_WINDOW_INVALID");
- const portfolio=constructConditionalPortfolio(input.construction);
+ const portfolio=constructConditionalPortfolio(input.construction,input.candidateWeights);
  if(portfolio.status!=="CONDITIONAL_RESEARCH")return unavailable("PORTFOLIO_UNAVAILABLE");
  if(portfolio.asOf!==c.asOf||portfolio.weights.length>50||input.series.length!==portfolio.weights.length)return unavailable("PORTFOLIO_OR_COVERAGE_MISMATCH");
  const reconstructed=input.series.map(s=>{

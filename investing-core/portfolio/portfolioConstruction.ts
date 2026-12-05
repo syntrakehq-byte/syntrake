@@ -7,7 +7,7 @@ const instant=z.iso.datetime({precision:3}),bps=z.number().int().min(0).max(1000
 const assetClass=z.enum(["EQUITY","FIXED_INCOME","CASH"]);
 const securityClass=z.enum(["EQUITY","FIXED_INCOME"]);
 const contextSchema=z.object({accountId:z.uuid(),profileRevisionId:id,asOf:instant,observedAt:instant}).strict();
-const policySchema=z.object({
+export const portfolioResearchPolicySchema=z.object({
  accountId:z.uuid(),profileRevisionId:id,mandateRevisionId:id,reviewEvidenceId:id,
  scope:z.literal("REVIEWED_RESEARCH_POLICY"),baseCurrency:currencyCode,
  validFrom:instant,validUntil:instant,
@@ -40,8 +40,8 @@ function equal(members:Security[],total:number){
  * Currency restricted to base currency in this first method. Direct issuer
  * concentration is not ETF look-through exposure. No holdings, orders, risk
  * certification, or authorization. Cash is a separate sleeve, not a security. */
-export function constructConditionalPortfolio(input:{context:unknown;policy:unknown;universe:unknown}){
- const c=contextSchema.safeParse(input.context),p=policySchema.safeParse(input.policy),u=universeSchema.safeParse(input.universe);
+export function constructConditionalPortfolio(input:{context:unknown;policy:unknown;universe:unknown},candidateWeights?:unknown){
+ const c=contextSchema.safeParse(input.context),p=portfolioResearchPolicySchema.safeParse(input.policy),u=universeSchema.safeParse(input.universe);
  if(!c.success||!p.success||!u.success)return unavailable("EVIDENCE_INVALID_OR_MISSING");
  const x=c.data,m=p.data,v=u.data;
  if(x.accountId!==m.accountId||x.accountId!==v.accountId||x.profileRevisionId!==m.profileRevisionId||
@@ -67,6 +67,19 @@ export function constructConditionalPortfolio(input:{context:unknown;policy:unkn
   weights=m.strategicTargets.flatMap(t=>equal(v.instruments.filter(i=>i.assetClass===t.assetClass),t.weightBps));
  }
  weights.sort((a,b)=>a.instrumentId.localeCompare(b.instrumentId));
+ if(candidateWeights!==undefined){
+  const supplied=z.array(z.object({instrumentId:z.uuid(),weightBps:bps}).strict()).min(1).max(200).safeParse(candidateWeights);
+  if(!supplied.success||supplied.data.length!==weights.length||
+    new Set(supplied.data.map(w=>w.instrumentId)).size!==weights.length||
+    weights.some(w=>!supplied.data.some(v=>v.instrumentId===w.instrumentId)))return unavailable("CANDIDATE_WEIGHT_IDENTITY_MISMATCH");
+  const proposed=weights.map(w=>({...w,weightBps:supplied.data.find(v=>v.instrumentId===w.instrumentId)!.weightBps}));
+  // An optimizer cannot move capital between classes or change the cash target.
+  for(const cls of ["EQUITY","FIXED_INCOME"] as const){
+   const sum=(rows:typeof weights)=>rows.filter(w=>w.assetClass===cls).reduce((s,w)=>s+w.weightBps,0);
+   if(sum(weights)!==sum(proposed))return unavailable("CANDIDATE_CLASS_TARGET_MISMATCH");
+  }
+  weights=proposed;
+ }
  if(weights.some(w=>w.weightBps===0||w.weightBps>m.maxSingleInstrumentBps||
   w.kind==="ETF"&&w.weightBps>m.maxSingleFundBps))return unavailable("INSTRUMENT_LIMIT_BREACH");
  const direct=new Map<string,number>();
@@ -77,7 +90,7 @@ export function constructConditionalPortfolio(input:{context:unknown;policy:unkn
  if(classWeights.reduce((s,w)=>s+w.weightBps,0)!==10000)return unavailable("WEIGHT_INVARIANT_BREACH");
  if(classWeights.some(w=>{const l=m.classLimits.find(l=>l.assetClass===w.assetClass)!;return w.weightBps<l.minBps||w.weightBps>l.maxBps;}))
   return unavailable("ASSET_CLASS_LIMIT_BREACH");
- const result={status:"CONDITIONAL_RESEARCH" as const,authority:"NONE" as const,method:m.method,
+ const result={status:"CONDITIONAL_RESEARCH" as const,authority:"NONE" as const,method:candidateWeights===undefined?m.method:"REVIEWED_CANDIDATE_WEIGHTS" as const,
  accountId:x.accountId,profileRevisionId:x.profileRevisionId,mandateRevisionId:m.mandateRevisionId,
  reviewEvidenceId:m.reviewEvidenceId,universeRevisionId:v.revisionId,asOf:x.asOf,baseCurrency:m.baseCurrency,
  weights,classWeights,cashWeightBps:m.cashTargetBps,
@@ -91,6 +104,7 @@ export function describePortfolioMethods(){
  return [
   {method:"STRATEGIC_EQUAL_WITHIN_CLASS",status:"CONDITIONAL_RESEARCH"},
   {method:"EQUAL_WEIGHT_WITH_CASH_RESERVE",status:"CONDITIONAL_RESEARCH"},
-  ...["MINIMUM_VARIANCE","RISK_PARITY","REGULARIZED_MEAN_VARIANCE","BLACK_LITTERMAN","HIERARCHICAL_RISK_PARITY"].map(method=>({method,status:"SUSPENDED_PENDING_VERIFIED_MODEL_INPUTS"}))
+  {method:"MINIMUM_VARIANCE",status:"CONDITIONAL_RESEARCH"},
+  ...["RISK_PARITY","REGULARIZED_MEAN_VARIANCE","BLACK_LITTERMAN","HIERARCHICAL_RISK_PARITY"].map(method=>({method,status:"SUSPENDED_PENDING_VERIFIED_MODEL_INPUTS"}))
  ].map(m=>({...m,authority:"NONE" as const}));
 }
