@@ -1,5 +1,5 @@
 import {z} from "zod";
-import {screenNasdaqResearchUniverse,type NasdaqDirectory} from "../../market-data-core/nasdaqResearchUniverse";
+import {screenNasdaqResearchUniverse,buildScreenedListingResearch,type NasdaqDirectory} from "../../market-data-core/nasdaqResearchUniverse";
 import {readOpenFigiEvidence,compareIsinTickerEvidence,validIsin} from "../../market-data-core/openFigiEvidence";
 import type {SecIssuerSnapshot} from "../../market-data-core/secIssuerCatalog";
 import {readSecIssuerAnnualResearch,SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
@@ -61,6 +61,7 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
    const candidate=batch[i],identity=figi[i];
    const base={ticker:candidate.ticker,cik:candidate.cik,mic:candidate.mic,authority:"NONE" as const,
     instrumentEligibility:"UNAVAILABLE" as const,quote:null,valuation:null,identityEvidence:identity,
+    listingResearchEvidence:buildScreenedListingResearch(screen,candidate,identity),
     identityCorroboration:hints[candidate.ticker]?compareIsinTickerEvidence(identity,figi.find(f=>f.ticker===candidate.ticker&&f.requestedIsin===hints[candidate.ticker]),hints[candidate.ticker]):null};
    if(identity.reason!=="SUPPORTING_MATCH"||identity.issuerCik!==candidate.cik||!identity.figi){
      rows.push({...base,status:"IDENTITY_REVIEW_REQUIRED" as const,financials:null});continue;

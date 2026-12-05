@@ -66,3 +66,31 @@ test("discovery cursor is bounded and tied to both official source snapshots",as
  await assert.rejects(researchNasdaqIssuerBatch(sec,directory,{...options,afterTicker:"BBB",expectedSnapshot:{secHash:"0".repeat(64),nasdaqHash:cursor.nasdaqHash}}),/ISSUER_RESEARCH_SNAPSHOT_CHANGED/);assert.equal(calls,2);
  for(const bad of [{mode:"SAMPLE",cursor},{mode:"DISCOVERY",cursor:{afterTicker:"BBB"}},{mode:"DISCOVERY",cursor:{...cursor,afterTicker:"../../"}},{mode:"DISCOVERY",tickers:["PRIVATE"]}])assert.equal(publicResearchSelectionSchema.safeParse(bad).success,false);
 });
+
+import {buildScreenedListingResearch,screenNasdaqResearchUniverse} from "../../market-data-core/nasdaqResearchUniverse";
+import {parseOpenFigiEvidence} from "../../market-data-core/openFigiEvidence";
+import {readScreenedPublicMarketQuote} from "../../market-data-core/publicSampleMarketQuote";
+test("screened discovery connects a non-sample issuer to the same daily quote consumer without promoting identity",async()=>{
+ const sec=parseSecIssuerCatalog(JSON.stringify({fields:["cik","name","ticker","exchange"],data:[[1,"Acme Inc","AAA","Nasdaq"]]}),at);
+ const directory=parseNasdaqDirectory(["Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares","AAA|Acme Inc - Common Stock|Q|N|N|100|N|N","File Creation Time: 1204202617:03|||||||","BBB|Unused Inc - Common Stock|Q|N|N|100|N|N"].slice(0,3).join("\n"),at);
+ const screen=screenNasdaqResearchUniverse(sec,directory,at),candidate=screen.candidates[0];
+ assert.equal(candidate.ticker,"AAA");
+ // Synthetic mapping fixture: identifiers are syntactically valid; no claim of
+ // real assignment to AAA. Real live smoke remains separate.
+ const figi={figi:"BBG000B9XRY4",shareClassFIGI:"BBG001S5N8V8",compositeFIGI:"BBG000B9XRY4",ticker:"AAA",name:"ACME INC",exchCode:"US",marketSector:"Equity",securityType2:"Common Stock"};
+ const [identity]=parseOpenFigiEvidence(sec,[{ticker:"AAA",mic:"XNGS",currency:"USD"}],JSON.stringify([{data:[figi]}]),at);
+ const e=buildScreenedListingResearch(screen,candidate,identity);assert.ok(e);
+ const marketCandidate={name:"Acme",symbol:"AAA",mic:"XNGS",currency:"USD",kind:"EQUITY" as const,token:"fixture"};
+ const q={status:"AVAILABLE" as const,kind:"EQUITY" as const,symbol:"AAA",name:"Acme",mic:"XNGS",currency:"USD",price:"100",marketDate:"2026-12-04",observedAt:at,provider:"TWELVE_DATA" as const,interval:"1day" as const,priceType:"DAILY_CLOSE" as const,exchangeTimezone:"America/New_York",source:"PROVIDER" as const,providerCalls:1 as const};
+ let discoverCalls=0,quoteCalls=0;
+ const core={discover:async()=>{discoverCalls++;return [marketCandidate];},readInstrument:async()=>{quoteCalls++;return q;}},clock=()=>new Date(at);
+ for(const invalid of [null,{...e,ticker:"BBB"},{...e,canonicalInstrumentId:uuid(1)},{...e,issuerName:"Other Corp"}])assert.equal((await readScreenedPublicMarketQuote(invalid,core,clock)).status,"UNAVAILABLE");
+ assert.equal(discoverCalls,0);assert.equal(quoteCalls,0);
+ const result=await readScreenedPublicMarketQuote(e,core,clock);
+ assert.equal(result.status,"INDICATIVE_RESEARCH_QUOTE");assert.equal(result.identityBasis,"SEC_NASDAQ_FIGI_SCREEN");assert.equal(result.quote?.ticker,"AAA");assert.equal(result.canonicalInstrumentId,null);assert.equal(result.authority,"NONE");assert.equal(quoteCalls,1);
+ assert.equal((await readScreenedPublicMarketQuote(e,{...core,discover:async()=>[{...marketCandidate,mic:"XNAS"}]},clock)).status,"UNAVAILABLE");
+ assert.equal((await readScreenedPublicMarketQuote(e,{...core,discover:async()=>[{...marketCandidate,name:"Acme Holdings"}]},clock)).status,"UNAVAILABLE");
+ assert.equal((await readScreenedPublicMarketQuote(e,core,()=>new Date("2026-12-05T10:08:00.000Z"))).status,"UNAVAILABLE");assert.equal(quoteCalls,1);
+ assert.equal(buildScreenedListingResearch(screen,candidate,{...identity,issuerCik:"0000000002"}),null);
+ assert.equal(buildScreenedListingResearch(screen,candidate,{...identity,reason:"AMBIGUOUS",figi:null}),null);
+});

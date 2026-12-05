@@ -5,7 +5,7 @@ import {readNasdaqDirectory} from "../../market-data-core/nasdaqResearchUniverse
 import {SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
 import {OPENFIGI_POLICY} from "../../market-data-core/openFigiEvidence";
 import {PUBLIC_IDENTITY_TEST_HINTS,PUBLIC_IDENTITY_TEST_SOURCE} from "../../market-data-core/publicIdentityTestHints";
-import {readPublicSampleMarketQuote} from "../../market-data-core/publicSampleMarketQuote";
+import {readPublicSampleMarketQuote,readScreenedPublicMarketQuote} from "../../market-data-core/publicSampleMarketQuote";
 import {probePublicHistoryCoverage} from "../../market-data-core/publicHistoryCoverage";
 import {ISSUER_ACTION_RESEARCH_POLICY} from "../../market-data-core/issuerActionDates";
 import {readEuroAreaMacro,ECB_POLICY,EUROSTAT_POLICY} from "../../market-data-core/euroAreaMacro";
@@ -81,7 +81,11 @@ export async function readIntegratedPublicResearch(core?:Parameters<typeof readP
   readPublishedImpliedErp({approvedRightsPolicyIds:[IMPLIED_ERP_RESEARCH_POLICY],transport})
  ]);
  const sampleQuotes:Record<string,Awaited<ReturnType<typeof readPublicSampleMarketQuote>>>={};
- if(requested.mode==="SAMPLE"&&core&&issuers)for(const r of issuers.rows){sampleQuotes[r.ticker]=await readPublicSampleMarketQuote(r.identityCorroboration,r.identityEvidence.secName,core);}
+ if(core&&issuers)for(const r of issuers.rows){
+  // At most two on-demand quote reads; keep the stronger sample proof separate.
+  // Never query a private position or a ticker directly supplied by the browser.
+  sampleQuotes[r.ticker]=requested.mode==="SAMPLE"?await readPublicSampleMarketQuote(r.identityCorroboration,r.identityEvidence.secName,core):await readScreenedPublicMarketQuote(r.listingResearchEvidence,core);
+ }
  const historyDiagnostics:Record<string,Awaited<ReturnType<typeof probePublicHistoryCoverage>>>={};
  if(requested.mode==="SAMPLE"&&historyProbe&&issuers)for(const r of issuers.rows){historyDiagnostics[r.ticker]=await probePublicHistoryCoverage(r.identityCorroboration,r.identityEvidence.secName,historyProbe,{approvedRightsPolicyIds:[ISSUER_ACTION_RESEARCH_POLICY],transport});}
  const completedAt=new Date().toISOString();

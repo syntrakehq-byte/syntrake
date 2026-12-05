@@ -36,7 +36,7 @@ export async function POST(request:Request){
   const bound=bindObservationForResearch(snapshot,receipt,ids.data.observationId,env.VERCEL_GIT_COMMIT_SHA!,new Date().toISOString());
   if(!bound)return reply(409,{error:"FRESH_OBSERVATION_REQUIRED"});
   await pool.end();pool=undefined;
-  const research=await readIntegratedPublicResearch(selection.data.mode==="SAMPLE"&&isPersonalMarketReady(env)?getDynamicMarketCore():undefined,undefined,selection.data);
+  const research=await readIntegratedPublicResearch(isPersonalMarketReady(env)?getDynamicMarketCore():undefined,undefined,selection.data);
   return reply(200,composeIntegratedResearchReview(bound,research));
  }catch(e){
   if(e instanceof PortfolioImportReadBlocked&&["NOT_AUTHORIZED","NOT_FOUND"].includes(e.code))return reply(404,{error:"NOT_FOUND"});
