@@ -60,11 +60,19 @@ test("capital inventory uses latest original quarterly filing, preserves fact se
   const q=(val:number,end="2026-09-30",start?:string)=>({val,end,...(start?{start}:{}),accn:latest,form:"10-Q",filed:"2026-11-01"});
   const x=company(),g=x.facts["us-gaap"];
   g.CashAndCashEquivalentsAtCarryingValue=unit(fact(300,undefined),q(350));
-  const evidence=normalizeSecAnnualStatements({...x,facts:{...x.facts,
+  const quarterlyFacts={...x,facts:{...x.facts,
     "us-gaap":{...g,LongTermDebtCurrent:unit(q(200),q(201)),LongTermDebtNoncurrent:unit(q(800)),
       WeightedAverageNumberOfDilutedSharesOutstanding:{units:{shares:[q(120,"2026-09-30","2026-07-01")]}}},
     dei:{EntityCommonStockSharesOutstanding:{units:{shares:[q(100,"2026-10-25")]}}}
-  }},{...filings,filings:{recent}},mapping,observedAt);
+  } };
+  const quarterlyFilings={...filings,filings:{recent}};
+  const evidence=normalizeSecAnnualStatements(quarterlyFacts,quarterlyFilings,mapping,observedAt);
+  const research=normalizeSecIssuerAnnualResearch(quarterlyFacts,quarterlyFilings,mapping.cik,observedAt);
+  assert.ok(research.capital);
+  assert.equal("issuerId" in research.capital,false);
+  assert.equal(research.capital.bridgeAuthority,"NONE");
+  assert.equal(research.capital.revisionId,evidence.capital?.revisionId);
+  assert.deepEqual(research.capital.facts,evidence.capital?.facts);
   const capital=evidence.capital;assert.ok(capital);assert.equal(capital.accession,latest);
   assert.equal(capital.bridgeAuthority,"NONE");
   const find=(tag:string)=>capital.facts.find(f=>f.tag===tag);
@@ -80,7 +88,7 @@ test("capital inventory uses latest original quarterly filing, preserves fact se
 test("issuer-level research reuses annual facts and metrics without fabricating a canonical issuer UUID",()=>{
  const r=normalizeSecIssuerAnnualResearch(company(),filings,"0000320193",observedAt);
  assert.equal(r.scope,"SEC_ISSUER_RESEARCH");assert.equal(r.authority,"NONE");assert.equal(r.cik,"0000320193");
- assert.equal("issuerId" in r.current,false);assert.equal(r.accession,accn);
+ assert.equal("issuerId" in r.current,false);assert.equal(r.accession,accn);assert.equal(r.capital,null);
  const metrics=calculateAnnualMetrics(r.current,r.prior);
  assert.equal(metrics.operatingMargin.value,"0.200000");assert.equal(metrics.revenueGrowth.value,"0.250000");assert.equal(metrics.netDebt.value,null);
  assert.throws(()=>normalizeSecIssuerAnnualResearch(company(),filings,"0000789019",observedAt),/SEC_IDENTITY_MISMATCH/);
