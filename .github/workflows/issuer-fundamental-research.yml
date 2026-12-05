@@ -6,6 +6,8 @@ on:
       - "market-data-core/secAnnualStatements.ts"
       - "investing-core/intelligence/**"
       - "investing-core/strategy/metaIntelligence.ts"
+      - "investing-core/server/integratedResearchPreview.ts"
+      - "scripts/integrated-research-live-smoke.ts"
       - "investing-core/tests/secAnnualStatements.test.ts"
       - "investing-core/tests/financialQuality.test.ts"
       - "scripts/issuer-research-smoke.ts"
@@ -29,3 +31,4 @@ jobs:
       - run: npx tsx scripts/issuer-research-smoke.ts
       - run: npx tsx scripts/euro-macro-smoke.ts
       - run: npx tsx scripts/us-macro-smoke.ts
+      - run: npx tsx scripts/integrated-research-live-smoke.ts
