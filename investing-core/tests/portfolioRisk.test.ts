@@ -5,6 +5,7 @@ import {optimizeConditionalMinimumVariance} from "../portfolio/minimumVariance";
 import {optimizeConditionalRiskParity} from "../portfolio/riskParity";
 import {optimizeConditionalMeanVariance} from "../portfolio/meanVariance";
 import {optimizeConditionalBlackLitterman} from "../portfolio/blackLitterman";
+import {hierarchicalSleeve,optimizeConditionalHierarchicalRiskParity} from "../portfolio/hierarchicalRiskParity";
 const uuid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const at="2026-12-05T12:00:00.000Z",accountId=uuid(1),profileRevisionId="profile",mandateRevisionId="mandate";
 const dates=Array.from({length:120},(_,i)=>new Date(Date.UTC(2026,7,7+i)).toISOString().slice(0,10)).filter(d=>![0,6].includes(new Date(d+"T00:00:00Z").getUTCDay()));
@@ -140,4 +141,30 @@ test("Black-Litterman posterior reverts to reference prior with no views and res
  assert.equal(optimizeConditionalBlackLitterman(reviewed,settings,bad).status,"UNAVAILABLE");
  }
  assert.equal(optimizeConditionalBlackLitterman(input,settings,evidence).status,"UNAVAILABLE");
+});
+
+test("HRP groups correlated assets and recursively allocates inverse cluster variance",()=>{
+ const matrix=[[.04,.036,.001,.001],[.036,.04,.001,.001],[.001,.001,.01,.009],[.001,.001,.009,.01]];
+ const h=hierarchicalSleeve(matrix,[0,1,2,3]);assert.ok(h);
+ assert.deepEqual(h.order,[0,1,2,3]);
+ assert.deepEqual(h.merges.slice(0,2).map(m=>[m.left,m.right]),[[[0],[1]],[[2],[3]]]);
+ assert.ok(Math.abs(h.relative[0]-.1)<1e-10);assert.ok(Math.abs(h.relative[1]-.1)<1e-10);
+ assert.ok(Math.abs(h.relative[2]-.4)<1e-10);assert.ok(Math.abs(h.relative[3]-.4)<1e-10);
+ const reversed=hierarchicalSleeve(matrix,[3,2,1,0]);assert.ok(reversed);assert.deepEqual(reversed.order,h.order);
+ assert.equal(hierarchicalSleeve([[0]],[0]),null);
+});
+test("HRP uses existing return evidence and rejects candidate exceeding policy caps",()=>{
+ const settings={method:"CLASS_PRESERVING_HRP_SINGLE_LINKAGE",diagonalShrinkageBps:1000};
+ const blocked=optimizeConditionalHierarchicalRiskParity(input,settings);
+ assert.equal(blocked.status,"UNAVAILABLE");if(blocked.status==="UNAVAILABLE")assert.match(blocked.reason,/HRP_POLICY_CONSTRAINT/);
+ const loose={...input,construction:{...input.construction,policy:{...policy,maxSingleInstrumentBps:8000,maxDirectIssuerBps:8000}}};
+ const r=optimizeConditionalHierarchicalRiskParity(loose,settings);
+ assert.equal(r.status,"CONDITIONAL_RESEARCH");if(r.status!=="CONDITIONAL_RESEARCH")return;
+ assert.equal(r.weights.reduce((s,w)=>s+w.weightBps,0),9000);assert.equal(r.cashWeightBps,1000);
+ assert.ok(r.weights[0].weightBps>r.weights[1].weightBps);
+ assert.equal(r.hierarchies.length,1);assert.equal(r.hierarchies[0].merges.length,1);
+ assert.equal(r.selectedPortfolio,null);assert.equal(r.executionEligibility,"UNAVAILABLE");
+ assert.deepEqual(optimizeConditionalHierarchicalRiskParity({...loose,series:[...loose.series].reverse()},settings),r);
+ assert.equal(optimizeConditionalHierarchicalRiskParity({...loose,series:[loose.series[0]]},settings).status,"UNAVAILABLE");
+ assert.equal(optimizeConditionalHierarchicalRiskParity(loose,{...settings,diagonalShrinkageBps:0}).status,"UNAVAILABLE");
 });

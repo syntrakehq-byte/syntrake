@@ -108,6 +108,6 @@ export function describePortfolioMethods(){
   {method:"RISK_PARITY",status:"CONDITIONAL_RESEARCH"},
   {method:"REGULARIZED_MEAN_VARIANCE",status:"CONDITIONAL_RESEARCH"},
   {method:"BLACK_LITTERMAN",status:"CONDITIONAL_RESEARCH"},
-  ...["HIERARCHICAL_RISK_PARITY"].map(method=>({method,status:"SUSPENDED_PENDING_VERIFIED_MODEL_INPUTS"}))
+  {method:"HIERARCHICAL_RISK_PARITY",status:"CONDITIONAL_RESEARCH"}
  ].map(m=>({...m,authority:"NONE" as const}));
 }
