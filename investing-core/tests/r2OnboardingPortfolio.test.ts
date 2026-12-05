@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {createInvestorIntelligenceService} from "../investor/investorIntelligence";
 import { assertRevisionTransition, createOnboardingService, type LifecycleTransition, type OnboardingRevision, type PortfolioRecord, type PortfolioRepository, type RevisionLifecycle, type Transaction } from "../r2/onboardingPortfolio";
 
 const A = "11111111-1111-4111-8111-111111111111";
@@ -178,3 +179,30 @@ test("F41-01/F41-02/F41-04/F41-05: source, authorization and strict input remain
   await assert.rejects(service.upsertRevision("not-a-uuid", input, request("18")));
 });
 
+
+test("investor profile reuses owner-scoped applied onboarding, not a financial mandate",async()=>{
+ const r=repo(),s=createOnboardingService(r,async()=>actor);
+ const first=await draft(s,"1");r.seedStructural();await s.createOrRecoverPortfolio(A,first.revisionId);
+ const service=createInvestorIntelligenceService(r,async()=>actor);
+ const p=await service.readCurrentProfile(A);assert.equal(p.status,"USER_DECLARED_PROFILE");
+ if(p.status!=="USER_DECLARED_PROFILE")return;
+ assert.equal(p.declaredConservativeRiskCategory,"LOW");assert.equal(p.reconciledAvailableCashMinor,null);
+ assert.equal(p.mandate,null);assert.equal(p.executionAuthorization,null);
+ await assert.rejects(service.readCurrentProfile(B),/ACCOUNT_NOT_OWNED/);
+ assert.equal((await service.readCurrentProfile(C)).status,"UNAVAILABLE");
+ const candidate={profileRevisionId:first.revisionId,baseCurrency:"EUR",validUntil:new Date(Date.now()+86400000).toISOString(),
+ allowedStrategies:["DCA","PASSIVE_INDEX"],limits:{maxDrawdownBps:1000,maxEquityBps:4000,maxSingleIssuerBps:500,maxSingleFundBps:2000,
+ minimumLiquidityMinor:"10000",maxContributionMinor:"50000"},restrictions:["No leveraged products"]};
+ const assessed=await service.assessMandateDraft(A,candidate);
+ assert.equal(assessed.status,"REVIEW_REQUIRED");if(assessed.status!=="REVIEW_REQUIRED")return;
+ assert.equal(assessed.activeMandate,null);assert.equal(assessed.approvedRiskLimits,null);
+ assert.equal(assessed.executionAuthorization,null);assert.ok(assessed.blockers.includes("AUTHENTICATED_MANDATE_APPROVAL_REQUIRED"));
+ assert.equal((await service.assessMandateDraft(A,{...candidate,restrictions:[]})).status,"UNAVAILABLE");
+ assert.equal((await service.assessMandateDraft(A,{...candidate,baseCurrency:"USD"})).status,"UNAVAILABLE");
+ assert.equal((await service.assessMandateDraft(A,{...candidate,executionAuthorization:true})).status,"UNAVAILABLE");
+ await s.applyCorrection(A,{...input,liquidity:{currency:"EUR",minimumMinor:"20000",needsWithinDays:30}},request("2"));
+ assert.equal((await service.assessMandateDraft(A,candidate)).status,"UNAVAILABLE");
+ const updated=await service.readCurrentProfile(A);
+ assert.equal(updated.status,"USER_DECLARED_PROFILE");if(updated.status!=="USER_DECLARED_PROFILE")return;
+ assert.equal((await service.assessMandateDraft(A,{...candidate,profileRevisionId:updated.profileRevisionId})).status,"UNAVAILABLE");
+});
