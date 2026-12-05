@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeSecAnnualStatements,readSecAnnualStatements,SEC_ANNUAL_POLICY } from "../../market-data-core/secAnnualStatements";
-import { analyzeAnnualFundamentals } from "../intelligence/fundamentalAnalysis";
+import { normalizeSecAnnualStatements,readSecAnnualStatements,normalizeSecIssuerAnnualResearch,SEC_ANNUAL_POLICY } from "../../market-data-core/secAnnualStatements";
+import { analyzeAnnualFundamentals, calculateAnnualMetrics } from "../intelligence/fundamentalAnalysis";
 const mapping={issuerId:"11111111-1111-4111-8111-111111111111",cik:"0000320193",reportingCurrency:"USD" as const,identityEvidence:"Synthetic test mapping only"};
 const observedAt="2026-12-04T20:00:00.000Z";
 const accn="0000320193-26-000001";
@@ -71,4 +71,13 @@ test("capital inventory uses latest original quarterly filing, preserves fact se
   assert.equal(find("WeightedAverageNumberOfDilutedSharesOutstanding")?.value,"120");
   assert.equal(find("PreferredStockValue")?.status,"MISSING");
   assert.equal(find("PreferredStockValue")?.value,null);
+});
+
+test("issuer-level research reuses annual facts and metrics without fabricating a canonical issuer UUID",()=>{
+ const r=normalizeSecIssuerAnnualResearch(company(),filings,"0000320193",observedAt);
+ assert.equal(r.scope,"SEC_ISSUER_RESEARCH");assert.equal(r.authority,"NONE");assert.equal(r.cik,"0000320193");
+ assert.equal("issuerId" in r.current,false);assert.equal(r.accession,accn);
+ const metrics=calculateAnnualMetrics(r.current,r.prior);
+ assert.equal(metrics.operatingMargin.value,"0.200000");assert.equal(metrics.revenueGrowth.value,"0.250000");assert.equal(metrics.netDebt.value,null);
+ assert.throws(()=>normalizeSecIssuerAnnualResearch(company(),filings,"0000789019",observedAt),/SEC_IDENTITY_MISMATCH/);
 });

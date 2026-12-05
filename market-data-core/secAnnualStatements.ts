@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { statementSchema, type AnnualStatement } from "./annualStatement";
+import { annualFactsSchema, statementSchema, type AnnualFacts, type AnnualStatement } from "./annualStatement";
 import { validateEnvelope, type DataEnvelope } from "./contracts";
 import { collectCapitalFacts, type SecCapitalInventory } from "./secCapitalFacts";
 
@@ -55,24 +55,38 @@ function value(gaap:Obj,tags:readonly string[],f:Filing,start:string|null,end:st
   return values.length===1?values[0]:null;
 }
 type Evidence=Readonly<{current:DataEnvelope<AnnualStatement>;prior:DataEnvelope<AnnualStatement>|null;accession:string;filingAcceptedAt:string;observedAt:string;capital:SecCapitalInventory|null}>;
-/** Caller must supply a server-reviewed issuer/CIK mapping, never a ticker guess or client-supplied identity. */
-export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:unknown,mapping:Mapping,observedAt:string):Evidence{
-  const m=mappingSchema.parse(mapping);time.parse(observedAt);
+/** Shared extraction keyed only by official SEC issuer identity. */
+function extractAnnualFacts(companyFacts:unknown,submissions:unknown,cik:string,observedAt:string){
+  if(!/^[0-9]{10}$/.test(cik)||cik==="0000000000")throw Error("SEC_CIK_INVALID");
+  time.parse(observedAt);
   const root=obj(companyFacts);
-  if(!cikMatches(root.cik,m.cik))throw Error("SEC_IDENTITY_MISMATCH");
-  const f=filing(submissions,m.cik,observedAt);
+  if(!cikMatches(root.cik,cik))throw Error("SEC_IDENTITY_MISMATCH");
+  const f=filing(submissions,cik,observedAt);
   const gaap=obj(obj(root.facts)["us-gaap"]);
   const currentStarts=starts(gaap,f,f.reportDate);
   if(currentStarts.length!==1)throw Error("SEC_ANNUAL_PERIOD_UNRESOLVED");
-  const make=(start:string,end:string):DataEnvelope<AnnualStatement>=>{
+  const make=(start:string,end:string):AnnualFacts=>{
     const v=(tags:readonly string[],instant=false,positive=false)=>value(gaap,tags,f,instant?null:start,end,positive);
-    const statement=statementSchema.parse({issuerId:m.issuerId,reportingCurrency:m.reportingCurrency,accountingBasis:"US_GAAP",
+    return annualFactsSchema.parse({reportingCurrency:"USD",accountingBasis:"US_GAAP",
       periodStart:start,periodEnd:end,periodKind:"ANNUAL",scope:"CONSOLIDATED",
       revenue:v(revenueTags),operatingIncome:v(["OperatingIncomeLoss"]),netIncome:v(["NetIncomeLoss"]),
       operatingCashFlow:v(["NetCashProvidedByUsedInOperatingActivities"]),capexOutflow:v(["PaymentsToAcquirePropertyPlantAndEquipment"],false,true),
       currentAssets:v(["AssetsCurrent"],true,true),currentLiabilities:v(["LiabilitiesCurrent"],true,true),
       // Do not infer total debt from potentially overlapping or incomplete subtotals.
       totalDebt:null,cashAndEquivalents:v(["CashAndCashEquivalentsAtCarryingValue"],true,true)});
+  };
+  const start=currentStarts[0];
+  const priorEnd=new Date(Date.parse(start)-86400000).toISOString().slice(0,10);
+  const priorStarts=starts(gaap,f,priorEnd);
+  return {root,filing:f,current:make(start,f.reportDate),prior:priorStarts.length===1?make(priorStarts[0],priorEnd):null};
+}
+/** Caller must supply a server-reviewed issuer/CIK mapping, never a ticker guess or client-supplied identity. */
+export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:unknown,mapping:Mapping,observedAt:string):Evidence{
+  const m=mappingSchema.parse(mapping);time.parse(observedAt);
+  const extracted=extractAnnualFacts(companyFacts,submissions,m.cik,observedAt);
+  const {root,filing:f}=extracted;
+  const make=(facts:AnnualFacts):DataEnvelope<AnnualStatement>=>{
+    const statement=statementSchema.parse({...facts,issuerId:m.issuerId});
     const revisionId="sha256:"+createHash("sha256").update(JSON.stringify([m.cik,f.accn,statement])).digest("hex");
     return validateEnvelope({status:"AVAILABLE",value:statement,revisionId,schemaVersion:"1.0",
       // Current observation only: the API is mutable and cannot establish historical knowledge.
@@ -82,12 +96,9 @@ export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:un
       quality:{flags:[],coverage:"FULL"},rights:{policyId:SEC_ANNUAL_POLICY,display:true,retentionUntil:null}},
       (x):x is AnnualStatement=>statementSchema.safeParse(x).success);
   };
-  const start=currentStarts[0];
-  const priorEnd=new Date(Date.parse(start)-86400000).toISOString().slice(0,10);
-  const priorStarts=starts(gaap,f,priorEnd);
   let capital:SecCapitalInventory|null=null;
   try { capital=collectCapitalFacts(root,m,filing(submissions,m.cik,observedAt,true),observedAt); } catch { /* No fallback to old capital or guessed facts. */ }
-  return {current:make(start,f.reportDate),prior:priorStarts.length===1?make(priorStarts[0],priorEnd):null,
+  return {current:make(extracted.current),prior:extracted.prior?make(extracted.prior):null,
     accession:f.accn,filingAcceptedAt:f.acceptedAt,observedAt,capital};
 }
 type Transport=(url:string,init:RequestInit)=>Promise<Response>;
@@ -101,13 +112,33 @@ async function readJson(url:string,ua:string,transport:Transport):Promise<unknow
   finally{reader.releaseLock();}
   return JSON.parse(raw);
 }
-/** Bounded current-time read; two fixed-host requests, no retries, no database writes. */
-export async function readSecAnnualStatements(mapping:Mapping,options:{userAgent:string;transport?:Transport;clock?:()=>Date}):Promise<Evidence>{
-  const m=mappingSchema.parse(mapping);
+/** Current issuer-level research only. No canonical UUID or investment authority. */
+export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submissions:unknown,cik:string,observedAt:string){
+  const e=extractAnnualFacts(companyFacts,submissions,cik,observedAt);
+  const revision=(facts:AnnualFacts)=>"sha256:"+createHash("sha256").update(JSON.stringify([cik,e.filing.accn,facts])).digest("hex");
+  return {scope:"SEC_ISSUER_RESEARCH" as const,authority:"NONE" as const,cik,observedAt,
+    accession:e.filing.accn,filingAcceptedAt:e.filing.acceptedAt,
+    sourceUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(cik))+"/"+e.filing.accn.replaceAll("-","")+"/"+e.filing.accn+"-index.htm",
+    rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,
+    revisionIds:e.prior?[revision(e.current),revision(e.prior)]:[revision(e.current)]};
+}
+type ReadOptions={userAgent:string;transport?:Transport;clock?:()=>Date};
+async function readIssuerFacts(cik:string,options:ReadOptions){
+  if(!/^[0-9]{10}$/.test(cik)||cik==="0000000000")throw Error("SEC_CIK_INVALID");
   if(!/^[A-Za-z0-9 ._/-]{3,100} [A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}$/.test(options.userAgent))throw Error("SEC_USER_AGENT_REQUIRED");
   const transport=options.transport??fetch;
-  const submissions=await readJson("https://data.sec.gov/submissions/CIK"+m.cik+".json",options.userAgent,transport);
+  const submissions=await readJson("https://data.sec.gov/submissions/CIK"+cik+".json",options.userAgent,transport);
   await new Promise(resolve=>setTimeout(resolve,150));
-  const facts=await readJson("https://data.sec.gov/api/xbrl/companyfacts/CIK"+m.cik+".json",options.userAgent,transport);
-  return normalizeSecAnnualStatements(facts,submissions,m,(options.clock??(()=>new Date()))().toISOString());
+  const facts=await readJson("https://data.sec.gov/api/xbrl/companyfacts/CIK"+cik+".json",options.userAgent,transport);
+  return {facts,submissions,observedAt:(options.clock??(()=>new Date()))().toISOString()};
+}
+/** Bounded current-time read; two fixed-host requests, no retries, no database writes. */
+export async function readSecAnnualStatements(mapping:Mapping,options:ReadOptions):Promise<Evidence>{
+  const m=mappingSchema.parse(mapping);
+  const e=await readIssuerFacts(m.cik,options);
+  return normalizeSecAnnualStatements(e.facts,e.submissions,m,e.observedAt);
+}
+export async function readSecIssuerAnnualResearch(cik:string,options:ReadOptions){
+  const e=await readIssuerFacts(cik,options);
+  return normalizeSecIssuerAnnualResearch(e.facts,e.submissions,cik,e.observedAt);
 }
