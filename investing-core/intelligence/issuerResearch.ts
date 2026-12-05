@@ -5,6 +5,7 @@ import type {SecIssuerSnapshot} from "../../market-data-core/secIssuerCatalog";
 import {readSecIssuerAnnualResearch,SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
 import {calculateAnnualMetrics} from "./fundamentalAnalysis";
 import {reconcileReportedCapital} from "./capitalReconciliation";
+import {describeReportedDebtFinancing} from "./reportedDebtFinancing";
 import {deriveHistoricalAssumptionAnchors} from "./historicalAssumptionAnchors";
 import {describeFinancialQuality,compareFinancialQuality,type FinancialQualityInput} from "./financialQuality";
 import {describeIssuerFactors} from "./factorResearch";
@@ -64,7 +65,7 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
     const metrics=calculateAnnualMetrics(e.current,e.prior);
     const profile={cik:e.cik,industry:e.industry,accountingBasis:e.current.accountingBasis,reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,observedAt:e.observedAt,revisionIds:e.revisionIds,metrics};
     profiles.push(profile);
-    rows.push({...base,status:classify(metrics),financials:{scope:e.scope,industry:e.industry,capital:e.capital,distributions:e.distributions,capitalReconciliation:e.capital?reconcileReportedCapital(e.capital):null,historicalAssumptionAnchors:deriveHistoricalAssumptionAnchors(e,e.observedAt,options.approvedRightsPolicyIds),quality:describeFinancialQuality(metrics),factors:describeIssuerFactors(profile,e.observedAt,options.approvedRightsPolicyIds),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
+    rows.push({...base,status:classify(metrics),financials:{scope:e.scope,industry:e.industry,capital:e.capital,distributions:e.distributions,debtFinancing:describeReportedDebtFinancing(e.debtFinancing,e.observedAt,options.approvedRightsPolicyIds),capitalReconciliation:e.capital?reconcileReportedCapital(e.capital):null,historicalAssumptionAnchors:deriveHistoricalAssumptionAnchors(e,e.observedAt,options.approvedRightsPolicyIds),quality:describeFinancialQuality(metrics),factors:describeIssuerFactors(profile,e.observedAt,options.approvedRightsPolicyIds),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
      observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics}});
    }catch{
     rows.push({...base,status:"FINANCIAL_EVIDENCE_UNAVAILABLE" as const,financials:null});

@@ -228,3 +228,26 @@ test("trade working capital uses only dated same-accession balances, preserves n
  const conflict=deriveHistoricalAssumptionAnchors(build({...g,AccountsPayableCurrent:unit(fact(120,undefined),fact(121,undefined),fact(40,undefined,"2024-12-31"))}),observedAt,[SEC_ANNUAL_POLICY]);
  assert.equal(conflict.status,"PARTIAL");if(conflict.status==="PARTIAL")assert.equal(conflict.operatingInputs.reportedTradeComponents.periods[0].reportedTradeComponentsBalance,null);
 });
+
+import {describeReportedDebtFinancing} from "../intelligence/reportedDebtFinancing";
+test("reported financing burden preserves separate interest tags and dated debt subtotals",()=>{
+ const x=company(),g={...x.facts["us-gaap"],InterestExpense:unit(fact(45,"2025-01-01")),InterestAndDebtExpense:unit(fact(50,"2025-01-01")),
+ InterestPaidNet:unit(fact(40,"2025-01-01")),LongTermDebtCurrent:unit(fact(100,undefined),fact(100,undefined,"2024-12-31")),
+ LongTermDebtNoncurrent:unit(fact(900,undefined),fact(700,undefined,"2024-12-31")),LongTermDebtFairValue:unit(fact(950,undefined))};
+ const build=(gaap:Record<string,unknown>)=>normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":gaap}},filings,mapping.cik,observedAt);
+ const e=build(g),r=describeReportedDebtFinancing(e.debtFinancing,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(r.status,"PARTIAL");if(r.status!=="PARTIAL")return;
+ assert.equal(r.periods[0].reportedLongTermDebtSubtotal,"1000");
+ assert.equal(r.periods[0].interestExpenseToAverageReportedLongTermDebtBps,"500");
+ assert.equal(r.periods[0].interestAndDebtExpenseToAverageReportedLongTermDebtBps,"556");
+ assert.equal(r.periods[0].reported.interestPaid.value,"40");
+ assert.equal(r.periods[0].reported.longTermDebtFairValue.value,"950");
+ assert.equal(r.marginalDebtCostBps,null);assert.equal(r.marketValueCapitalWeights,null);
+ const tampered={...e.debtFinancing,periods:e.debtFinancing.periods.map((p,i)=>i===0?{...p,facts:{...p.facts,interestExpense:{status:"AVAILABLE",value:"1"}}}:p)};
+ assert.equal(describeReportedDebtFinancing(tampered,observedAt,[SEC_ANNUAL_POLICY]).status,"UNAVAILABLE");
+ assert.equal(describeReportedDebtFinancing(e.debtFinancing,observedAt,[]).status,"UNAVAILABLE");
+ const m=describeReportedDebtFinancing(build({...g,LongTermDebtCurrent:unit(fact(100,undefined))}).debtFinancing,observedAt,[SEC_ANNUAL_POLICY]);
+ if(m.status==="PARTIAL")assert.equal(m.periods[0].interestExpenseToAverageReportedLongTermDebtBps,null);else assert.fail("expected partial");
+ const c=describeReportedDebtFinancing(build({...g,InterestExpense:unit(fact(45,"2025-01-01"),fact(46,"2025-01-01"))}).debtFinancing,observedAt,[SEC_ANNUAL_POLICY]);
+ if(c.status==="PARTIAL"){assert.equal(c.periods[0].reported.interestExpense.status,"CONFLICT");assert.equal(c.periods[0].interestExpenseToAverageReportedLongTermDebtBps,null);}else assert.fail("expected partial");
+});
