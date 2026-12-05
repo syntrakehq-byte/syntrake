@@ -3,13 +3,15 @@ import {z} from "zod";
 import {annualFactsSchema} from "../../market-data-core/annualStatement";
 import {SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
 import {calculateAnnualMetrics} from "./fundamentalAnalysis";
+import {operatingHistoryRowSchema,operatingFactsRevision,OPERATING_FACT_TAGS} from "../../market-data-core/secOperatingFacts";
 
 const time=z.iso.datetime({precision:3});
 const revision=z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const input=z.object({cik:z.string().regex(/^[0-9]{10}$/).refine(x=>x!=="0000000000"),
  accession:z.string().regex(/^[0-9]{10}-[0-9]{2}-[0-9]{6}$/),observedAt:time,filingAcceptedAt:time,
  rightsPolicyId:z.literal(SEC_ANNUAL_POLICY),sourceUri:z.string(),
- annualHistory:z.array(z.object({facts:annualFactsSchema,revisionId:revision}).strict()).min(1).max(3)});
+ annualHistory:z.array(z.object({facts:annualFactsSchema,revisionId:revision}).strict()).min(1).max(3),
+ operatingHistory:z.array(operatingHistoryRowSchema).min(1).max(3).optional()});
 const ratioToBps=(s:string)=>{const neg=s.startsWith("-"),[w,f]=s.replace(/^-/,"").split(".");
  const n=BigInt(w)*1000000n+BigInt(f);const v=(n+50n)/100n;return (neg?-v:v);};
 function summarize(values:{value:string;revisionIds:string[]}[]){
@@ -45,6 +47,36 @@ export function deriveHistoricalAssumptionAnchors(raw:unknown,asOf:string,approv
       return unavailable("HISTORY_INCONSISTENT");
  }
  const growth:{value:string;revisionIds:string[]}[]=[],margin:typeof growth=[];
+ const tax:typeof growth=[],capex:typeof growth=[],da:typeof growth=[],capexLessDa:typeof growth=[];
+ const ratio=(n:bigint,d:bigint):string|null=>{
+  if(d<=0n)return null;
+  const abs=n<0n?-n:n,scaled=(2n*abs*1000000n+d)/(2n*d);
+  return (n<0n&&scaled!==0n?"-":"")+(scaled/1000000n).toString()+"."+(scaled%1000000n).toString().padStart(6,"0");
+ };
+ const atoms=(s:string)=>{const [w,f=""]=s.replace(/^-/,"").split(".");return (BigInt(w)*1000000n+BigInt(f.padEnd(6,"0")))*(s.startsWith("-")?-1n:1n);};
+ const add=(target:typeof growth,n:bigint|null,d:bigint|null,revisionIds:string[])=>{
+  if(n===null||d===null)return;
+  const v=ratio(n,d);if(v!==null)target.push({value:v,revisionIds});
+ };
+ if(e.operatingHistory){
+  if(e.operatingHistory.length!==e.annualHistory.length)return unavailable("OPERATING_HISTORY_INCONSISTENT");
+  for(let i=0;i<e.operatingHistory.length;i++){
+   const h=e.annualHistory[i],o=e.operatingHistory[i],f=o.facts;
+   if(f.annualRevisionId!==h.revisionId||f.periodStart!==h.facts.periodStart||f.periodEnd!==h.facts.periodEnd||
+     o.revisionId!==operatingFactsRevision(e.cik,e.accession,f)||
+     (f.depreciationDepletionAmortization.status==="AVAILABLE"&&BigInt(f.depreciationDepletionAmortization.value)<0n))
+     return unavailable("OPERATING_HISTORY_INCONSISTENT");
+   const revs=[h.revisionId,o.revisionId],revenue=h.facts.revenue===null?null:atoms(h.facts.revenue);
+   const ppe=h.facts.capexOutflow===null?null:atoms(h.facts.capexOutflow);
+   const taxExpense=f.incomeTaxExpense.value===null?null:atoms(f.incomeTaxExpense.value);
+   const pretax=f.pretaxIncome.value===null?null:atoms(f.pretaxIncome.value);
+   const depreciation=f.depreciationDepletionAmortization.value===null?null:atoms(f.depreciationDepletionAmortization.value);
+   add(tax,taxExpense,pretax,revs);
+   add(capex,ppe,revenue,[h.revisionId]);
+   add(da,depreciation,revenue,revs);
+   add(capexLessDa,ppe===null||depreciation===null?null:ppe-depreciation,revenue,revs);
+  }
+ }
  for(let i=0;i<e.annualHistory.length;i++){
    const h=e.annualHistory[i],prior=e.annualHistory[i+1];
    const metrics=calculateAnnualMetrics(h.facts,prior?.facts??null);
@@ -55,6 +87,11 @@ export function deriveHistoricalAssumptionAnchors(raw:unknown,asOf:string,approv
    accession:e.accession,observedAt:e.observedAt,sourceUri:e.sourceUri,currency:first.reportingCurrency,
    annualPeriods:e.annualHistory.length,revisionIds:e.annualHistory.map(x=>x.revisionId),
    revenueGrowth:summarize(growth),operatingMargin:summarize(margin),
+   operatingInputs:{scope:"REPORTED_ACCOUNTING_RATIOS_ONLY" as const,sourceTags:OPERATING_FACT_TAGS,
+     reportedIncomeTaxExpenseToPretaxIncome:summarize(tax),reportedPpeCapexToRevenue:summarize(capex),
+     reportedDepreciationDepletionAmortizationToRevenue:summarize(da),reportedPpeCapexLessDdaToRevenue:summarize(capexLessDa),
+     operatingWorkingCapitalChange:null,effectiveOperatingTaxBps:null,netReinvestmentBpsOfRevenue:null,
+     limitations:["ACCOUNTING_TAX_NOT_OPERATING_TAX","TAX_RATIO_ONLY_FOR_POSITIVE_PRETAX_INCOME","PPE_CAPEX_LESS_REPORTED_DDA_NOT_TOTAL_REINVESTMENT","NO_IMPLICIT_WORKING_CAPITAL_OR_OTHER_INVESTMENT","NO_FORECAST_AUTHORITY"]},
    forecastAssumptions:null,sectorCalibration:null,macroCalibration:null,waccBps:null,effectiveOperatingTaxBps:null,
    netReinvestmentBpsOfRevenue:null,terminalGrowthBps:null,
    limitations:["SMALL_SAMPLE","CURRENT_FILING_COMPARATIVES_NOT_POINT_IN_TIME_HISTORY","OBSERVED_RANGE_NOT_FORECAST","NO_REPRESENTATIVE_SECTOR_SAMPLE","MACRO_AND_CAPITAL_COST_EVIDENCE_REQUIRED","OPERATING_TAX_AND_REINVESTMENT_EVIDENCE_REQUIRED"]};
