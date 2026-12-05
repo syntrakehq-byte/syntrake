@@ -4,7 +4,7 @@ export const SEC_CATALOG_URL="https://www.sec.gov/files/company_tickers_exchange
 export const SEC_CATALOG_POLICY="sec-public-issuer-catalog-v1";
 const time=z.iso.datetime({precision:3});
 const token=z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/);
-const name=z.string().min(1).max(256).refine(x=>!/[\u0000-\u001f]/.test(x));
+const name=z.string().min(1).max(256).refine(x=>!Array.from(x).some(c=>c.charCodeAt(0)<32));
 type Row=Readonly<{cik:string;name:string;ticker:string;exchange:string}>;
 export type SecIssuerSnapshot=Readonly<{observedAt:string;contentHash:string;sourceUri:typeof SEC_CATALOG_URL;
  rows:readonly Row[];inputCount:number;rejected:number;ambiguous:number;duplicates:number}>;
@@ -58,8 +58,8 @@ export async function persistSecCatalogCandidates(db:Query,snapshot:SecIssuerSna
  const snapshotId=randomUUID();
  await db.query("begin");
  try{
-  const actor=(await db.query("select current_user as actor")).rows[0]?.actor;
-  if(actor!=="market_core_catalog_ingest")throw Error("SEC_CATALOG_ACTOR_INVALID");
+  const actor=(await db.query("select current_user as actor, clock_timestamp()::text as now")).rows[0];
+  if(actor?.actor!=="market_core_catalog_ingest"||typeof actor.now!=="string"||!Number.isFinite(Date.parse(actor.now))||Date.parse(snapshot.observedAt)>Date.parse(actor.now))throw Error("SEC_CATALOG_ACTOR_INVALID");
   // Existing D1 role cannot read arbitrary canonical/financial data.
   // Approved source lookup is enforced by the database's lineage and rights triggers.
   const source=(await db.query("select cs.source_id from market_core.catalog_sources cs join market_core.license_policies lp using(rights_policy_id) where cs.source_id=$1 and cs.source_uri=$2 and cs.source_key='SEC_ISSUER_ASSOCIATIONS' and cs.storage_allowed and not cs.sharing_allowed and lp.cache_allowed and lp.policy_key=$3 and (lp.retention_until is null or lp.retention_until>clock_timestamp())",[sourceId,SEC_CATALOG_URL,SEC_CATALOG_POLICY])).rows;

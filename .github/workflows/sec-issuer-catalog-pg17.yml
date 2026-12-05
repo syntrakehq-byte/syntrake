@@ -1,0 +1,41 @@
+name: sec-issuer-catalog-pg17
+on:
+  pull_request:
+    paths:
+      - "market-data-core/secIssuerCatalog.ts"
+      - "market-data-core/tests/secIssuerCatalog.test.ts"
+      - "scripts/sec-issuer-catalog-rehearsal.ts"
+      - "supabase/release-candidates/**"
+      - ".github/workflows/sec-issuer-catalog-pg17.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  registry:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sec_catalog_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sec_catalog_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx tsx --test market-data-core/tests/secIssuerCatalog.test.ts
+      - run: npx tsx scripts/sec-issuer-catalog-rehearsal.ts
+        env:
+          RUN_SEC_CATALOG_DISPOSABLE: "1"
