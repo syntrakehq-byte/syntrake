@@ -3,6 +3,7 @@ import { z } from "zod";
 import { annualFactsSchema, statementSchema, type AnnualFacts, type AnnualStatement } from "./annualStatement";
 import { validateEnvelope, type DataEnvelope } from "./contracts";
 import { collectCapitalFacts, collectIssuerCapitalFacts, type SecCapitalInventory, type SecIssuerCapitalInventory } from "./secCapitalFacts";
+import {collectSecDistributionEvidence} from "./secDistributionEvidence";
 
 export const SEC_ANNUAL_POLICY = "sec-public-filing-facts-current-read-v1";
 const mappingSchema = z.object({issuerId:z.uuid(),cik:z.string().regex(/^[0-9]{10}$/).refine(x=>x!=="0000000000"),
@@ -135,7 +136,8 @@ export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submission
     sourceUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(cik))+"/"+e.filing.accn.replaceAll("-","")+"/"+e.filing.accn+"-index.htm",
     rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,
     revisionIds:e.prior?[revision(e.current),revision(e.prior)]:[revision(e.current)],
-    annualHistory:e.history.map(facts=>({facts,revisionId:revision(facts)}))};
+    annualHistory:e.history.map(facts=>({facts,revisionId:revision(facts)})),
+    distributions:collectSecDistributionEvidence(e.root,cik,e.filing,e.history,observedAt)};
 }
 type ReadOptions={userAgent:string;transport?:Transport;clock?:()=>Date};
 async function readIssuerFacts(cik:string,options:ReadOptions){
