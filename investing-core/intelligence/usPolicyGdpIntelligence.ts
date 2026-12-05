@@ -20,7 +20,11 @@ export function describeUsPolicyGdp(raw:readonly unknown[],asOf:string,approvedR
  const v=rows[0];return v&&(Date.parse(asOf.slice(0,10))-Date.parse(v.period))/86400000<=max?v:null;
  };
  const policyRate=latest("FED_FUNDS",7),gdp=latest("REAL_GDP_QOQ_ANNUALIZED",180);
+ const previousPeriod=gdp?new Date(gdp.period+"T00:00:00Z"):null;
+ if(previousPeriod)previousPeriod.setUTCMonth(previousPeriod.getUTCMonth()-3);
+ const priorRows=previousPeriod?accepted.filter(x=>x.series==="REAL_GDP_QOQ_ANNUALIZED"&&x.period===previousPeriod.toISOString().slice(0,10)):[];
+ const previousGdp=priorRows.length===1?priorRows[0]:null;
  return {status:policyRate&&gdp?"AVAILABLE" as const:policyRate||gdp?"PARTIAL" as const:"UNAVAILABLE" as const,
- authority:"NONE" as const,asOf,policyRate,realGdpGrowthAnnualized:gdp,waccBps:null,regimeProbability:null,
+ authority:"NONE" as const,asOf,policyRate,realGdpGrowthAnnualized:gdp,previousRealGdpGrowthAnnualized:previousGdp,waccBps:null,regimeProbability:null,
  limitations:["CURRENT_REVISION_ONLY","TARGET_RANGE_AS_OF_EFFECTIVE_DATE","GDP_ANNUALIZED_NOT_DIRECTLY_COMPARABLE_WITH_UNANNUALIZED_QOQ","NO_WACC_OR_REGIME_CALIBRATION"]};
 }
