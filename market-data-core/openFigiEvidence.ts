@@ -7,7 +7,14 @@ export const OPENFIGI_POLICY="openfigi-public-symbology-v1";
 const time=z.iso.datetime({precision:3});
 const token=z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/);
 const hex=z.string().regex(/^[a-f0-9]{64}$/);
-const querySchema=z.object({ticker:token,mic:z.enum(["XNAS","XNGS","XNYS"]),currency:z.literal("USD")}).strict();
+/** ISO 6166 checksum. A valid checksum is syntax, not identity proof. */
+export function validIsin(s:string){
+ if(!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(s))return false;
+ const digits=[...s].map(c=>/[0-9]/.test(c)?c:String(c.charCodeAt(0)-55)).join("");
+ let sum=0;for(let i=digits.length-1;i>=0;i--){const n=Number(digits[i])*((digits.length-1-i)%2?2:1);sum+=Math.floor(n/10)+n%10;}
+ return sum%10===0;
+}
+const querySchema=z.object({ticker:token,mic:z.enum(["XNAS","XNGS","XNYS"]),currency:z.literal("USD"),isin:z.string().refine(validIsin).optional()}).strict();
 type Query=z.infer<typeof querySchema>;
 /** ISO 6166-style Luhn check for FIGI's distinct mod-10 alphabet mapping. */
 function validFigi(s:string){
@@ -31,7 +38,7 @@ function validateQueries(sec:SecIssuerSnapshot,queries:readonly Query[]){
  time.parse(sec.observedAt);hex.parse(sec.contentHash);
  if(sec.sourceUri!=="https://www.sec.gov/files/company_tickers_exchange.json"||queries.length<1||queries.length>10)throw Error("OPENFIGI_REQUEST_INVALID");
  const parsed=queries.map(q=>querySchema.parse(q));
- if(new Set(parsed.map(q=>q.ticker+":"+q.mic)).size!==parsed.length)throw Error("OPENFIGI_DUPLICATE_JOB");
+ if(new Set(parsed.map(q=>q.ticker+":"+q.mic+":"+(q.isin??"TICKER"))).size!==parsed.length)throw Error("OPENFIGI_DUPLICATE_JOB");
  return parsed.map(q=>{
   const rows=sec.rows.filter(r=>r.ticker===q.ticker);
   // SEC venue names are corroboration only, not a general MIC conversion.
@@ -42,7 +49,7 @@ function validateQueries(sec:SecIssuerSnapshot,queries:readonly Query[]){
 }
 type Evidence=Readonly<{
  status:"REVIEW_REQUIRED";reason:"SUPPORTING_MATCH"|"NO_MATCH"|"AMBIGUOUS"|"CONTRADICTION"|"PROVIDER_ERROR";
- ticker:string;issuerCik:string;requestedMic:string;currency:"USD";secName:string;
+ ticker:string;issuerCik:string;requestedMic:string;currency:"USD";secName:string;requestedIsin?:string;
  figi:Row|null;secHash:string;secObservedAt:string;observedAt:string;responseHash:string;authority:"NONE";
 }>;
 export function parseOpenFigiEvidence(sec:SecIssuerSnapshot,queries:readonly Query[],raw:string,observedAt:string):readonly Evidence[]{
@@ -53,7 +60,7 @@ export function parseOpenFigiEvidence(sec:SecIssuerSnapshot,queries:readonly Que
  const responseHash=createHash("sha256").update(raw).digest("hex");
  return jobs.map(({query:q,sec:r},i)=>{
   const base={status:"REVIEW_REQUIRED" as const,ticker:q.ticker,issuerCik:r.cik,requestedMic:q.mic,currency:q.currency,secName:r.name,
-   secHash:sec.contentHash,secObservedAt:sec.observedAt,observedAt,responseHash,authority:"NONE" as const};
+   secHash:sec.contentHash,secObservedAt:sec.observedAt,observedAt,responseHash,authority:"NONE" as const,...(q.isin?{requestedIsin:q.isin}:{})};
   const item=z.object({data:z.array(z.unknown()).max(2000).optional(),warning:z.string().optional(),error:z.string().optional()}).safeParse(response[i]);
   if(!item.success)return {...base,reason:"PROVIDER_ERROR",figi:null};
   const v=item.data;
@@ -76,7 +83,7 @@ export function parseOpenFigiEvidence(sec:SecIssuerSnapshot,queries:readonly Que
 /** Single bounded unauthenticated batch (<=10), no retry, no secret, no writes. */
 export async function readOpenFigiEvidence(sec:SecIssuerSnapshot,queries:readonly Query[],options:{transport?:typeof fetch;clock?:()=>Date}={}){
  const jobs=validateQueries(sec,queries);
- const body=JSON.stringify(jobs.map(({query:q})=>({idType:"TICKER",idValue:q.ticker,micCode:q.mic,currency:q.currency,marketSecDes:"Equity",securityType2:"Common Stock"})));
+ const body=JSON.stringify(jobs.map(({query:q})=>({idType:q.isin?"ID_ISIN":"TICKER",idValue:q.isin??q.ticker,micCode:q.mic,currency:q.currency,marketSecDes:"Equity",securityType2:"Common Stock"})));
  const res=await (options.transport??fetch)(OPENFIGI_MAPPING_URL,{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},body,redirect:"error",cache:"no-store",signal:AbortSignal.timeout(20000)});
  if(!res.ok)throw Error("OPENFIGI_HTTP_"+res.status);
  const reader=res.body?.getReader();if(!reader)throw Error("OPENFIGI_BODY_MISSING");
@@ -84,4 +91,24 @@ export async function readOpenFigiEvidence(sec:SecIssuerSnapshot,queries:readonl
  try{while(true){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>2000000){void reader.cancel();throw Error("OPENFIGI_BODY_TOO_LARGE");}raw+=decoder.decode(part.value,{stream:true});}raw+=decoder.decode();}
  finally{reader.releaseLock();}
  return parseOpenFigiEvidence(sec,queries,raw,(options.clock??(()=>new Date()))().toISOString());
+}
+
+/** Both jobs must refer to the same observation and exact FIGI tuple.
+ * The ISIN is an INPUT, not an identifier returned or independently assigned
+ * by OpenFIGI. Both answers are from one provider; this is corroboration,
+ * not independent certification of rights, venue, or canonical identity. */
+export function compareIsinTickerEvidence(ticker:Evidence|undefined,isin:Evidence|undefined,expectedIsin:string){
+ const unavailable=(reason:string)=>({status:"UNAVAILABLE" as const,reason,authority:"NONE" as const,canonicalInstrumentId:null,canonicalListingId:null});
+ if(!validIsin(expectedIsin)||!ticker||!isin||ticker.requestedIsin!==undefined||isin.requestedIsin!==expectedIsin||
+ ticker.ticker!==isin.ticker||ticker.issuerCik!==isin.issuerCik||ticker.requestedMic!==isin.requestedMic||ticker.currency!==isin.currency||
+ ticker.secHash!==isin.secHash||ticker.secObservedAt!==isin.secObservedAt||ticker.responseHash!==isin.responseHash||ticker.observedAt!==isin.observedAt)
+  return unavailable("CROSS_QUERY_LINEAGE_MISMATCH");
+ if(ticker.reason!=="SUPPORTING_MATCH"||isin.reason!=="SUPPORTING_MATCH"||!ticker.figi||!isin.figi)return unavailable("CROSS_QUERY_NOT_UNIQUE");
+ if(JSON.stringify(ticker.figi)!==JSON.stringify(isin.figi))return unavailable("CROSS_QUERY_CONTRADICTION");
+ const value={status:"CORROBORATED_RESEARCH" as const,authority:"NONE" as const,reason:null,
+  ticker:ticker.ticker,issuerCik:ticker.issuerCik,requestedMic:ticker.requestedMic,currency:ticker.currency,requestedIsin:expectedIsin,
+  figi:ticker.figi.figi,shareClassFIGI:ticker.figi.shareClassFIGI,compositeFIGI:ticker.figi.compositeFIGI,
+  observedAt:ticker.observedAt,secHash:ticker.secHash,responseHash:ticker.responseHash,
+  canonicalInstrumentId:null,canonicalListingId:null,limitations:["INPUT_ISIN_NOT_INDEPENDENTLY_ASSIGNED","SAME_PROVIDER_CROSS_QUERY","VENUE_AND_ALIAS_REVIEW_REQUIRED","REGISTRY_PROMOTION_REQUIRED"]};
+ return {...value,revisionId:"sha256:"+createHash("sha256").update(JSON.stringify(value)).digest("hex")};
 }
