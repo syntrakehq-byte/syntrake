@@ -48,6 +48,9 @@ async function main(){
   assert.ok(distributions.facts.some(f=>f.status==="AVAILABLE"&&(f.meaning==="DECLARED_PER_SHARE"||f.meaning==="REPORTED_CASH_PAID"||f.meaning==="COMMON_CASH_PAID")));
   assert.equal(distributions.events,null);assert.equal(distributions.coverage,null);assert.equal(distributions.totalReturnAuthority,"NONE");
   console.log("ISSUER_DISTRIBUTIONS_LIVE",JSON.stringify({ticker:row.ticker,accession:distributions.accession,available:distributions.facts.filter(f=>f.status==="AVAILABLE"),coverage:distributions.coverage}));
+  const financing=row.financials.debtFinancing;
+  assert.equal(financing.status,"PARTIAL");assert.equal(financing.marginalDebtCostBps,null);
+  if(financing.status==="PARTIAL")console.log("ISSUER_REPORTED_DEBT_FINANCING_LIVE",JSON.stringify({ticker:row.ticker,periods:financing.periods,revisionId:financing.revisionId,marginalDebtCostBps:financing.marginalDebtCostBps}));
   const capital=row.financials.capital;
   assert.ok(capital,"fresh original SEC capital inventory required for this live sample");
   const reconciled=row.financials.capitalReconciliation;
