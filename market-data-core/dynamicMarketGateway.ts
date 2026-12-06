@@ -7,7 +7,9 @@ import { CatalogConnectorError } from "./catalogConnector";
 import { createTwelveDataCatalogConnector } from "./twelveDataCatalog";
 import type { CatalogCandidate } from "./instrumentDiscovery";
 import { requirePersonalMarketReady } from "./personalMarketGate";
-import { instrumentIdentity, MarketDataError, type InstrumentIdentity, type InstrumentKind } from "./identity";
+import { instrumentIdentity, canonicalIdentity, resolveProviderAlias, MarketDataError, type InstrumentIdentity, type InstrumentKind } from "./identity";
+import { resolveSecIssuerForListing } from "./secIssuerIdentity";
+import type { CanonicalIdentity } from "./canonicalIdentityResolver";
 import { fetchPersonalReleaseDailySeries, type DailySeries } from "./twelveData";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -455,4 +457,55 @@ export function classifyDynamicMarketError(error: unknown): { status: number; er
     if (error.code === "NO_RESULTS") return { status: 404, error: "UNAVAILABLE" };
   }
   return { status: 503, error: "MARKET_CORE_UNAVAILABLE" };
+}
+
+/** Current-time canonical daily-price research. Reuses the existing gated Market
+ * provider adapter and completed-local-date policy. It never promotes a
+ * descriptive quote to canonical evidence or removes upstream quality flags.
+ * No storage, scheduling, portfolio writes or valuation authority. */
+export async function readCanonicalSecDailyClose(input:Readonly<{
+  candidate:CatalogCandidate;registry:readonly CanonicalIdentity[];approvedPolicyIds:readonly string[];
+  asOf:string;env:Env;checkoutSha:string;transport?:Transport;clock?:()=>Date;
+}>){
+  const unavailable=(reason:"IDENTITY_UNRESOLVED"|"RIGHTS_UNAPPROVED"|"QUOTE_UNAVAILABLE")=>({status:"UNAVAILABLE" as const,reason,authority:"NONE" as const});
+  const policyId="market-authenticated-readthrough";
+  if(!input.approvedPolicyIds.includes(policyId)||!input.approvedPolicyIds.includes(input.candidate.source.licensePolicyId))return unavailable("RIGHTS_UNAPPROVED");
+  try{
+    const r=resolveSecIssuerForListing({candidate:input.candidate,registry:input.registry,asOf:input.asOf,approvedRightsPolicyIds:input.approvedPolicyIds});
+    if(r.status!=="AVAILABLE")return unavailable("IDENTITY_UNRESOLVED");
+    const i=r.identity,l=i.listing,ref=input.candidate.providerReference,day=input.asOf.slice(0,10);
+    if(ref.providerKey!=="TWELVE_DATA"||ref.scope!=="LISTING"||l.validity.validFrom===null||l.mic===null)return unavailable("IDENTITY_UNRESOLVED");
+    const knownAliases=input.registry.flatMap(x=>x.aliases.filter(a=>a.providerKey==="TWELVE_DATA"&&a.providerReference===ref.providerReference&&a.listingRef===x.listingRef&&Number.isFinite(Date.parse(a.observedAt))&&Date.parse(a.observedAt)<=Date.parse(input.asOf))
+      .map(a=>({provider:a.providerKey,providerReference:a.providerReference,listingId:x.listingRef,instrumentId:x.instrumentRef,...a.validity})));
+    const alias=resolveProviderAlias("TWELVE_DATA",ref.providerReference,day,knownAliases);
+    if(alias.status!=="EXACT"||alias.listingId!==i.listingRef||alias.instrumentId!==i.instrumentRef)return unavailable("IDENTITY_UNRESOLVED");
+    const instrument=canonicalIdentity({instrument:{issuerId:i.issuerRef,instrumentId:i.instrumentRef,kind:"EQUITY",denominationCurrency:i.denominationCurrency},
+      listing:{listingId:i.listingRef,instrumentId:i.instrumentRef,mic:l.mic,tradingCurrency:l.tradingCurrency,ticker:l.ticker,validFrom:l.validity.validFrom,validTo:l.validity.validTo}});
+    const clock=input.clock??(()=>new Date());
+    const before=clock().getTime();
+    if(!Number.isFinite(before)||before<Date.parse(input.asOf)||before-Date.parse(input.asOf)>300000)return unavailable("QUOTE_UNAVAILABLE");
+    const series=await fetchPersonalReleaseDailySeries({env:input.env,checkoutSha:input.checkoutSha,instrument,sourceAlias:alias,asOf:day,outputSize:2,
+      rights:{policyId,display:true,retentionUntil:null},clock,...(input.transport?{transport:input.transport}:{})});
+    const observed=Date.parse(series.observedAtUtc);
+    if(observed<before||observed-Date.parse(input.asOf)>300000||series.envelope.status!=="AVAILABLE")return unavailable("QUOTE_UNAVAILABLE");
+    const final=resolveSecIssuerForListing({candidate:input.candidate,registry:input.registry,asOf:series.observedAtUtc,approvedRightsPolicyIds:input.approvedPolicyIds});
+    if(final.status!=="AVAILABLE"||final.listingId!==r.listingId||final.instrumentId!==r.instrumentId||final.mapping.cik!==r.mapping.cik)return unavailable("IDENTITY_UNRESOLVED");
+    const localDate=localMarketDate(observed,series.exchangeTimezone);
+    if(series.candles.some(b=>b.marketDate>localDate))return unavailable("QUOTE_UNAVAILABLE");
+    const bar=[...series.candles].reverse().find(b=>recentCompletedDate(b.marketDate,localDate));
+    if(!bar||bar.marketDate<l.validity.validFrom||(l.validity.validTo!==null&&bar.marketDate>=l.validity.validTo))return unavailable("QUOTE_UNAVAILABLE");
+    const datedAlias=resolveProviderAlias("TWELVE_DATA",ref.providerReference,bar.marketDate,knownAliases);
+    if(datedAlias.status!=="EXACT"||datedAlias.listingId!==i.listingRef||datedAlias.instrumentId!==i.instrumentRef)return unavailable("IDENTITY_UNRESOLVED");
+    const listingEvidence=i.identifiers.filter(e=>final.evidenceIds.includes(e.evidenceId)&&e.scope==="LISTING"&&e.listingRef===i.listingRef&&e.instrumentRef===i.instrumentRef&&
+      (e.validity.validFrom===null||e.validity.validFrom<=bar.marketDate)&&(e.validity.validTo===null||bar.marketDate<e.validity.validTo));
+    if(!listingEvidence.length)return unavailable("IDENTITY_UNRESOLVED");
+    return {status:"AVAILABLE" as const,authority:"NONE" as const,valuationReady:false as const,
+      issuerId:i.issuerRef,issuerCik:r.mapping.cik,instrumentId:i.instrumentRef,listingId:i.listingRef,
+      symbol:l.ticker,mic:l.mic,currency:l.tradingCurrency,price:bar.close,priceType:"DAILY_CLOSE" as const,
+      marketDate:bar.marketDate,observedAt:series.observedAtUtc,exchangeTimezone:series.exchangeTimezone,
+      identityEvidenceIds:listingEvidence.map(e=>e.evidenceId).sort(),sourceRefs:series.envelope.sourceRefs,
+      sourceRevisionId:series.envelope.revisionId,quality:series.envelope.quality,rights:series.envelope.rights,
+      // Preserve LATENCY_NOT_VERIFIED; the equity boundary still refuses flagged evidence.
+      valuationBlocker:"MARKET_QUALITY_REVIEW_REQUIRED" as const};
+  }catch{return unavailable("QUOTE_UNAVAILABLE");}
 }

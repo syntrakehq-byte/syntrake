@@ -4,6 +4,7 @@ import { evaluateCommonEquity,evaluateResolvedSecCommonEquity,readResolvedSecFun
 import type { CanonicalIdentity } from "../../market-data-core/canonicalIdentityResolver";
 import type { CatalogCandidate,CatalogSource } from "../../market-data-core/instrumentDiscovery";
 import { SEC_ANNUAL_POLICY } from "../../market-data-core/secAnnualStatements";
+import { readCanonicalSecDailyClose } from "../../market-data-core/dynamicMarketGateway";
 const issuerId="11111111-1111-4111-8111-111111111111",asOf="2026-12-04T20:00:00.000Z";
 const instrumentId="fixture-common",listingId="fixture-listing";
 const registry={instrument:{issuerId,instrumentId,kind:"EQUITY" as const,denominationCurrency:"USD"},
@@ -74,7 +75,7 @@ const identity:CanonicalIdentity={issuerRef:issuerId,instrumentRef:instrumentId,
  identifiers:[
  {...{evidenceId:"issuer-evidence",type:"CIK",value:"0000320193",scope:"ISSUER",issuerRef:issuerId,instrumentRef:null,listingRef:null} as const,source:"D1_REGISTRY",verified:true,sourceId:"fixture",snapshotId:"fixture",rightsPolicyId:"registry-policy",observedAt:asOf,validity},
  {...{evidenceId:"instrument-evidence",type:"ISIN",value:"US0378331005",scope:"INSTRUMENT",issuerRef:null,instrumentRef:instrumentId,listingRef:null} as const,source:"D1_REGISTRY",verified:true,sourceId:"fixture",snapshotId:"fixture",rightsPolicyId:"registry-policy",observedAt:asOf,validity},
- {...{evidenceId:"listing-evidence",type:"FIGI",value:"BBG000B9XRY4",scope:"LISTING",issuerRef:null,instrumentRef:instrumentId,listingRef} as const,source:"D1_REGISTRY",verified:true,sourceId:"fixture",snapshotId:"fixture",rightsPolicyId:"registry-policy",observedAt:asOf,validity}
+ {...{evidenceId:"listing-evidence",type:"FIGI",value:"BBG000B9XRY4",scope:"LISTING",issuerRef:null,instrumentRef:instrumentId,listingRef:listingId} as const,source:"D1_REGISTRY",verified:true,sourceId:"fixture",snapshotId:"fixture",rightsPolicyId:"registry-policy",observedAt:asOf,validity}
  ]};
 const candidate:CatalogCandidate={issuer:null,instrument:null,listing,source,providerReference:{providerKey:"TWELVE_DATA",providerReference:"TEST",identifierType:"PROVIDER_NATIVE",scope:"LISTING",source,validity},
  identifiers:[{type:"PROVIDER_NATIVE",value:"TEST",scope:"LISTING",source,evidenceKind:"PROVIDER_CATALOG",strength:"SUPPORTING",verified:false,validity,marketMic:"XNAS"}]};
@@ -96,4 +97,22 @@ test("canonical SEC reader refuses unresolved or unlicensed identity before any 
  assert.equal((await readResolvedSecFundamentals({...options,approvedRegistryPolicyIds:["registry-policy","catalog-policy"]})).status,"UNAVAILABLE");
  assert.equal(calls,0);
  assert.equal((await readResolvedSecFundamentals(options)).status,"UNAVAILABLE");assert.equal(calls,1);
+});
+
+test("canonical daily close reuses gated Market adapter, preserves source quality, and rejects ambiguity",async()=>{
+ const sha="a".repeat(40);
+ const env={VERCEL_ENV:"preview",VERCEL_GIT_COMMIT_SHA:sha,SYNTRAKE_MARKET_MODE:"on-demand",SYNTRAKE_MARKET_VISIBILITY:"authenticated",SYNTRAKE_MARKET_PERSISTENCE:"disabled",SYNTRAKE_MARKET_APPROVED_SHA:sha,SYNTRAKE_TWELVE_DATA_API_KEY:"fixture_key_not_real_1234"};
+ const opts={candidate,registry:[identity],approvedPolicyIds:[...canonicalInput.approvedRegistryPolicyIds,"market-authenticated-readthrough"],asOf,env,checkoutSha:sha,clock:()=>new Date(asOf)};
+ let calls=0;
+ const transport=async(url:string)=>{calls++;const u=new URL(url);assert.equal(u.hostname,"api.twelvedata.com");assert.equal(u.searchParams.get("symbol"),"TEST");assert.equal(u.searchParams.get("mic_code"),"XNAS");
+  return Response.json({status:"ok",meta:{symbol:"TEST",interval:"1day",currency:"USD",exchange_timezone:"America/New_York",type:"Common Stock",mic_code:"XNAS"},
+    values:[{datetime:"2026-12-04",open:"80",high:"81",low:"79",close:"80",volume:"10"},{datetime:"2026-12-03",open:"75",high:"76",low:"74",close:"75",volume:"10"}]});};
+ assert.equal((await readCanonicalSecDailyClose({...opts,registry:[],transport})).status,"UNAVAILABLE");
+ assert.equal((await readCanonicalSecDailyClose({...opts,registry:[{...identity,aliases:[...identity.aliases,...identity.aliases]}],transport})).status,"UNAVAILABLE");
+ assert.equal((await readCanonicalSecDailyClose({...opts,approvedPolicyIds:[],transport})).status,"UNAVAILABLE");
+ assert.equal((await readCanonicalSecDailyClose({...opts,env:{...env,SYNTRAKE_MARKET_APPROVED_SHA:"b".repeat(40)},transport})).status,"UNAVAILABLE");
+ assert.equal(calls,0);
+ const result=await readCanonicalSecDailyClose({...opts,transport});assert.equal(calls,1);assert.equal(result.status,"AVAILABLE");if(result.status!=="AVAILABLE")return;
+ assert.equal(result.price,"75");assert.equal(result.marketDate,"2026-12-03");assert.equal(result.listingId,listingId);
+ assert.equal(result.valuationReady,false);assert.deepEqual(result.quality.flags,["LATENCY_NOT_VERIFIED"]);assert.match(result.sourceRevisionId,/^sha256:[a-f0-9]{64}$/);
 });
