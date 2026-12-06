@@ -70,7 +70,7 @@ test("does not compute comparative growth from a reused revision identifier",()=
   assert.equal(r.metrics.revenueGrowth.reason,"NO_COMPARABLE_PERIOD");assert.deepEqual(r.revisionIds,["current"]);
 });
 
-const capitalReview={...envelope(),revisionId:"reviewed-capital",rights:{policyId:"review-policy",display:true,retentionUntil:null},
+const capitalReview={...envelope(),publishedAt:"2026-02-02T10:00:00.000Z",firstSeenAt:"2026-02-02T10:00:01.000Z",asKnownAt:"2026-02-02T10:00:01.000Z",ingestedAt:"2026-02-02T10:00:01.000Z",revisionId:"reviewed-capital",rights:{policyId:"review-policy",display:true,retentionUntil:null},
  value:{issuerId,currency:"USD",accountingBasis:"US_GAAP",periodStart:statement.periodStart,periodEnd:statement.periodEnd,
   annualRevisionId:"current",priorAnnualRevisionId:"prior",reviewEvidenceId:"fixture-independent-review",coverage:"REVIEWED_OPERATING_CAPITAL_V1",
   operatingTaxRateBps:2500,openingInvestedCapital:"800",closingInvestedCapital:"1200",operatingDepreciationAndAmortization:"30",comprehensiveInterestBearingDebt:"250"}};
@@ -81,7 +81,7 @@ test("reviewed operating capital calculates exact ROIC, operating EBITDA and com
   returnOnInvestedCapital:"0.150000",operatingEbitda:"230.000000",totalInterestBearingDebt:"250.000000",reviewedNetDebt:"-50.000000"});
 });
 test("reviewed capital rejects stale, unauthorized, cross-issuer and mismatched annual revisions",()=>{
- for(const review of [null,{...capitalReview,rights:{...capitalReview.rights,retentionUntil:ctx.asOf}},
+ for(const review of [null,{...capitalReview,publishedAt:"2026-02-01T10:00:00.000Z"}, {...capitalReview,rights:{...capitalReview.rights,retentionUntil:ctx.asOf}},
   {...capitalReview,value:{...capitalReview.value,issuerId:"22222222-2222-4222-8222-222222222222"}},
   {...capitalReview,value:{...capitalReview.value,annualRevisionId:"wrong"}},
   {...capitalReview,revisionId:"current"},

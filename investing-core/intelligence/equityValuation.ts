@@ -2,6 +2,11 @@ import { z } from "zod";
 import { validateEnvelope, type DataEnvelope } from "../../market-data-core/contracts";
 import { canonicalIdentity, type RegistryInstrument, type RegistryListing } from "../../market-data-core/identity";
 import { evaluateEnterpriseDcf } from "./discountedCashFlow";
+import { resolveSecIssuerForListing } from "../../market-data-core/secIssuerIdentity";
+import { SEC_ANNUAL_POLICY, readSecAnnualStatements } from "../../market-data-core/secAnnualStatements";
+import type { CatalogCandidate } from "../../market-data-core/instrumentDiscovery";
+import type { CanonicalIdentity } from "../../market-data-core/canonicalIdentityResolver";
+import { statementSchema, type AnnualStatement } from "../../market-data-core/annualStatement";
 const date=z.iso.date(), time=z.iso.datetime({precision:3});
 const id=z.string().min(1).max(128), decimal=z.string().regex(/^(?:0|[1-9][0-9]{0,29})(?:[.][0-9]{1,6})?$/);
 const quoteDecimal=z.string().regex(/^(?:0|[1-9][0-9]{0,17})(?:[.][0-9]{1,12})?$/);
@@ -106,4 +111,61 @@ export function evaluateCommonEquity(input:{
     asOf:ctx.asOf,marketDate:v.marketDate,marketPrice:v.price,
     revisions:{annual:dcf.sourceRevisionId,capital:cap.revisionId,quote:q.revisionId},
     scenarios:values.filter((s):s is NonNullable<typeof s>=>s!==null)};
+}
+
+/** Integration boundary for SEC-backed common equity research. No ticker-to-UUID
+ * inference, no conversion of descriptive Market quotes to canonical evidence.
+ * The server must supply a trusted registry, reviewed capital and canonical
+ * price envelope from its existing Market boundary, and reviewed FCFF inputs.
+ * No browser entry point or investment authority. */
+export function evaluateResolvedSecCommonEquity(input:{
+  candidate:CatalogCandidate;registry:readonly CanonicalIdentity[];approvedRegistryPolicyIds:readonly string[];
+  annualEvidence:unknown;dcfRequest:unknown;capitalEvidence:unknown;quoteEvidence:unknown;context:unknown;
+}){
+  const ctx=contextSchema.parse(input.context);
+  if(Date.parse(ctx.asOf)>Date.parse(ctx.observedAt))throw Error("EQUITY_CONTEXT_INVALID");
+  const resolved=resolveSecIssuerForListing({candidate:input.candidate,registry:input.registry,asOf:ctx.asOf,approvedRightsPolicyIds:input.approvedRegistryPolicyIds});
+  if(resolved.status!=="AVAILABLE"||!input.approvedRegistryPolicyIds.includes(input.candidate.source.licensePolicyId))return unavailable("IDENTITY_UNRESOLVED");
+  const i=resolved.identity,l=i.listing;
+  // Unknown listing start is not sufficient for a dated quote.
+  if(l.validity.validFrom===null||l.mic===null||l.tradingCurrency!=="USD")return unavailable("IDENTITY_UNRESOLVED");
+  const annual=accepted(input.annualEvidence,(x):x is AnnualStatement=>statementSchema.safeParse(x).success,SEC_ANNUAL_POLICY,ctx);
+  const cik=String(Number(resolved.mapping.cik));
+  if(!annual||annual.value.issuerId!==resolved.mapping.issuerId||annual.sourceRefs.length!==1||
+    !annual.sourceRefs.every(s=>s.provider==="SEC_EDGAR"&&/^[0-9]{10}-[0-9]{2}-[0-9]{6}$/.test(s.originalSourceId)&&
+      s.sourceDocumentUri==="https://www.sec.gov/Archives/edgar/data/"+cik+"/"+s.originalSourceId.replaceAll("-","")+"/"+s.originalSourceId+"-index.htm"))
+    return unavailable("DCF_UNAVAILABLE");
+  // The quote must reference evidence actually used by D3, not an arbitrary review string.
+  const q=accepted(input.quoteEvidence,(x):x is Quote=>quoteSchema.safeParse(x).success,ctx.quotePolicyId,ctx);
+  if(!q||!i.identifiers.some(e=>e.evidenceId===q.value.identityEvidenceId&&resolved.evidenceIds.includes(e.evidenceId)&&
+    e.scope==="LISTING"&&e.listingRef===i.listingRef&&e.instrumentRef===i.instrumentRef&&
+    (e.validity.validFrom===null||e.validity.validFrom<=q.value.marketDate)&&(e.validity.validTo===null||q.value.marketDate<e.validity.validTo)))
+    return unavailable("QUOTE_UNAVAILABLE");
+  const registry={instrument:{issuerId:i.issuerRef,instrumentId:i.instrumentRef,kind:"EQUITY" as const,denominationCurrency:i.denominationCurrency},
+    listing:{listingId:i.listingRef,instrumentId:i.instrumentRef,mic:l.mic,tradingCurrency:l.tradingCurrency,ticker:l.ticker,validFrom:l.validity.validFrom,validTo:l.validity.validTo}};
+  // The nested DCF cannot select another data policy.
+  const dcfPolicy=z.object({approvedRightsPolicyId:z.literal(SEC_ANNUAL_POLICY)}).passthrough().safeParse(input.dcfRequest);
+  if(!dcfPolicy.success)return unavailable("DCF_UNAVAILABLE");
+  const valuation=evaluateCommonEquity({annualEvidence:annual,dcfRequest:input.dcfRequest,capitalEvidence:input.capitalEvidence,quoteEvidence:q,registry,context:ctx});
+  return valuation.status==="AVAILABLE"?{...valuation,identityEvidenceIds:resolved.evidenceIds,issuerCik:resolved.mapping.cik}:valuation;
+}
+
+/** Bounded current SEC read after D3 resolution, before any valuation work.
+ * Returns current evidence, not a historically backdated observation.
+ * Callers must re-resolve at the final valuation cutoff. */
+export async function readResolvedSecFundamentals(input:{
+  candidate:CatalogCandidate;registry:readonly CanonicalIdentity[];approvedRegistryPolicyIds:readonly string[];
+  asOf:string;userAgent:string;clock?:()=>Date;transport?:typeof fetch;
+}){
+  const r=resolveSecIssuerForListing({candidate:input.candidate,registry:input.registry,asOf:input.asOf,approvedRightsPolicyIds:input.approvedRegistryPolicyIds});
+  if(r.status!=="AVAILABLE"||!input.approvedRegistryPolicyIds.includes(input.candidate.source.licensePolicyId))return unavailable("IDENTITY_UNRESOLVED");
+  if(!input.approvedRegistryPolicyIds.includes(SEC_ANNUAL_POLICY))return unavailable("DCF_UNAVAILABLE");
+  try{
+    const e=await readSecAnnualStatements(r.mapping,{userAgent:input.userAgent,...(input.clock?{clock:input.clock}:{}),...(input.transport?{transport:input.transport}:{})});
+    const elapsed=Date.parse(e.observedAt)-Date.parse(input.asOf);
+    if(elapsed<0||elapsed>300000)return unavailable("DCF_UNAVAILABLE");
+    const final=resolveSecIssuerForListing({candidate:input.candidate,registry:input.registry,asOf:e.observedAt,approvedRightsPolicyIds:input.approvedRegistryPolicyIds});
+    if(final.status!=="AVAILABLE"||final.mapping.cik!==r.mapping.cik||final.mapping.issuerId!==r.mapping.issuerId||final.listingId!==r.listingId||final.instrumentId!==r.instrumentId)return unavailable("IDENTITY_UNRESOLVED");
+    return {status:"AVAILABLE" as const,authority:"NONE" as const,identityEvidenceIds:final.evidenceIds,issuerCik:final.mapping.cik,evidence:e};
+  }catch{return unavailable("DCF_UNAVAILABLE");}
 }
