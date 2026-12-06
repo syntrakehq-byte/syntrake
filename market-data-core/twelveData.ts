@@ -29,6 +29,7 @@ type Clock = () => Date;
 export type ProviderUsageHeaders = Readonly<{ remaining: string | null; used: string | null }>;
 const R3E1_INTERNAL = Symbol("r3e1-once");
 const PERSONAL_RELEASE_INTERNAL = Symbol("personal-owner-release");
+const IDENTITY_REVIEW_INTERNAL = Symbol("preview-identity-review");
 let r3e1CallConsumed = false;
 function sanitizeCreditHeader(value: string | null): string | null {
   if (value === null || !/^\d{1,9}$/.test(value)) return null;
@@ -157,13 +158,17 @@ export async function fetchDailySeries(input: Readonly<{
   rights?: Readonly<{ policyId: string; display: boolean; retentionUntil: string | null }>;
   internalAuthorization?: symbol;
   checkoutSha?: string;
+  /** ISIN lookup restricted to the explicit, bounded Preview identity review. */
+  identityReviewIsin?: string;
 }>): Promise<DailySeries> {
   // Fail BEFORE constructing URL or calling transport when not authorized.
   const apikey = input.internalAuthorization === R3E1_INTERNAL
     ? requireR3E1ProviderReadyOnce(input.env, input.checkoutSha)
     : input.internalAuthorization === PERSONAL_RELEASE_INTERNAL
       ? requirePersonalMarketReady(input.env, input.checkoutSha ?? "")
-      : requirePreviewMarketProviderReady(input.env);
+      : input.internalAuthorization === IDENTITY_REVIEW_INTERNAL
+        ? requireIdentityReviewReady(input.env, input.checkoutSha)
+        : requirePreviewMarketProviderReady(input.env);
   const hint = instrumentIdentity({
     kind: input.instrument?.kind, symbol: input.instrument?.symbol,
     mic: input.instrument?.mic, currency: input.instrument?.currency,
@@ -210,8 +215,11 @@ export async function fetchDailySeries(input: Readonly<{
     // Hints are deliberately non-canonical. Only used for isolated offline adapter tests.
     throw new MarketDataError("INVALID_REQUEST");
   }
+  if(input.identityReviewIsin!==undefined && (input.internalAuthorization!==IDENTITY_REVIEW_INTERNAL || resolved ||
+    instrument.kind!=="EQUITY" || !/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(input.identityReviewIsin)))throw new MarketDataError("INVALID_REQUEST");
   const url = new URL("https://api.twelvedata.com/time_series");
-  url.searchParams.set("symbol", providerReference);
+  if(input.identityReviewIsin!==undefined)url.searchParams.set("isin",input.identityReviewIsin);
+  else url.searchParams.set("symbol", providerReference);
   url.searchParams.set("interval", "1day");
   url.searchParams.set("outputsize", String(input.outputSize));
   url.searchParams.set("adjust", "none"); // Explicit to prevent implicit corporate-action rewrites.
@@ -329,4 +337,54 @@ export async function fetchDailySeriesR3E1Once(input: Readonly<Parameters<typeof
 /** Shared Market Core daily-price adapter. Requires an authenticated server caller and a pinned personal Preview. */
 export async function fetchPersonalReleaseDailySeries(input: Readonly<Parameters<typeof fetchDailySeries>[0] & { checkoutSha: string }>): Promise<DailySeries> {
   return fetchDailySeries({ ...input, internalAuthorization: PERSONAL_RELEASE_INTERNAL });
+}
+
+/** Separate fail-closed Preview approval; never enables authenticated Market
+ * routes or the production gate. This is a bounded diagnostic, not a registry
+ * writer or entitlement to retain prices. */
+function requireIdentityReviewReady(env:Env,checkoutSha:string|undefined):string{
+ if(env.VERCEL_ENV!=="preview"||env.VERCEL_GIT_COMMIT_REF!=="fix/investing-consolidation-20261206"||
+    !checkoutSha||!/^[a-f0-9]{40}$/.test(checkoutSha)||env.VERCEL_GIT_COMMIT_SHA!==checkoutSha||
+    env.SYNTRAKE_MARKET_IDENTITY_REVIEW_SHA!==checkoutSha||
+    !/^[A-Za-z0-9_-]{16,128}$/.test(env.SYNTRAKE_TWELVE_DATA_API_KEY??""))
+   throw new MarketDataError("DISABLED");
+ return env.SYNTRAKE_TWELVE_DATA_API_KEY!;
+}
+const reviewTargets=[{symbol:"AAPL",isin:"US0378331005"},{symbol:"MSFT",isin:"US5949181045"}] as const;
+/** At most four requests, two modes per reviewed target, no retries. Compare
+ * both real provider responses on the same completed exchange-local dates.
+ * Only metadata and booleans leave the process, not prices or raw payloads. */
+export async function reviewTwelveDataPilotIdentity(input:{env:Env;checkoutSha:string;transport?:Fetcher;clock?:Clock}){
+ requireIdentityReviewReady(input.env,input.checkoutSha);
+ const clock=input.clock??(()=>new Date());
+ const start=clock();
+ const localDay=new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(start);
+ const piece=(type:string)=>localDay.find(p=>p.type===type)?.value;
+ const day=piece("year")+"-"+piece("month")+"-"+piece("day");
+ if(!validDate(day))throw new MarketDataError("INVALID_REQUEST");
+ const midnight=Date.parse(day+"T00:00:00Z");
+ const startDate=new Date(midnight-4*86400000).toISOString().slice(0,10),endDate=new Date(midnight-86400000).toISOString().slice(0,10);
+ const results=[];
+ for(const target of reviewTargets){
+   const instrument=instrumentIdentity({kind:"EQUITY",symbol:target.symbol,mic:"XNGS",currency:"USD"});
+   try{
+    const options={env:input.env,checkoutSha:input.checkoutSha,instrument,outputSize:4,startDate,endDate,clock,
+      internalAuthorization:IDENTITY_REVIEW_INTERNAL,rights:{policyId:"provider-contract-pending",display:false,retentionUntil:null},
+      ...(input.transport?{transport:input.transport}:{})};
+    const byTicker=await fetchDailySeries(options);
+    const byIsin=await fetchDailySeries({...options,identityReviewIsin:target.isin});
+    const sameTimezone=byTicker.exchangeTimezone===byIsin.exchangeTimezone&&byTicker.exchangeTimezone==="America/New_York";
+    const sameBars=JSON.stringify(byTicker.candles)===JSON.stringify(byIsin.candles);
+    const observedAt=byIsin.observedAtUtc;
+    const age=Date.parse(observedAt)-start.getTime();
+    const available=sameTimezone&&sameBars&&age>=0&&age<=300000;
+    results.push({ticker:target.symbol,isin:target.isin,mic:"XNGS",currency:"USD",provider:"TWELVE_DATA",observedAt,
+      marketDate:byIsin.candles.at(-1)?.marketDate??null,status:available?"CORROBORATED_FOR_REVIEW" as const:"UNAVAILABLE" as const,
+      sameBars,sameTimezone,authority:"NONE" as const,valuationReady:false});
+   }catch(error){
+    results.push({ticker:target.symbol,isin:target.isin,mic:"XNGS",currency:"USD",provider:"TWELVE_DATA",status:"UNAVAILABLE" as const,
+      reason:error instanceof MarketDataError?error.code:"UNCLASSIFIED",authority:"NONE" as const,valuationReady:false});
+   }
+ }
+ return results;
 }

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDynamicMarketGateway } from "../dynamicMarketGateway";
+import { reviewTwelveDataPilotIdentity } from "../twelveData";
 
 const SHA = "f".repeat(40);
 const env = {
@@ -154,4 +155,26 @@ test("FX requests a bounded prior UTC window, never accepts future/current/out-o
     await assert.rejects(core([bar(date,"0.85")]).readInstrument(instrument),/INVALID_PROVIDER_RESPONSE/);
   }
   assert.equal(calls,4);
+});
+
+test("Preview identity review requires exact branch and SHA; compares ticker and ISIN without exporting prices",async()=>{
+ const reviewEnv={...env,VERCEL_GIT_COMMIT_REF:"fix/investing-consolidation-20261206",SYNTRAKE_MARKET_IDENTITY_REVIEW_SHA:SHA};
+ let calls=0;
+ const transport=async(url:string)=>{
+   calls++;const q=new URL(url).searchParams;
+   assert.equal(q.get("mic_code"),"XNGS");assert.equal(q.get("adjust"),"none");
+   assert.equal(q.get("start_date"),"2026-12-02");assert.equal(q.get("end_date"),"2026-12-05");
+   const symbol=q.get("symbol")??(q.get("isin")==="US0378331005"?"AAPL":"MSFT");
+   assert.notEqual(q.has("symbol"),q.has("isin"));
+   return Response.json({status:"ok",meta:{symbol,interval:"1day",currency:"USD",exchange_timezone:"America/New_York",type:"Common Stock",mic_code:"XNGS"},
+      values:[{datetime:"2026-12-04",open:"75",high:"76",low:"74",close:"75",volume:"10"}]});
+ };
+ const opts={env:reviewEnv,checkoutSha:SHA,clock:()=>new Date("2026-12-06T15:00:00.000Z"),transport};
+ await assert.rejects(reviewTwelveDataPilotIdentity({...opts,env:{...reviewEnv,VERCEL_ENV:"production"}}),/DISABLED/);
+ await assert.rejects(reviewTwelveDataPilotIdentity({...opts,env:{...reviewEnv,SYNTRAKE_MARKET_IDENTITY_REVIEW_SHA:"a".repeat(40)}}),/DISABLED/);
+ assert.equal(calls,0);
+ const result=await reviewTwelveDataPilotIdentity(opts);assert.equal(calls,4);assert.equal(result.length,2);
+ for(const r of result){assert.equal(r.status,"CORROBORATED_FOR_REVIEW");assert.equal(r.valuationReady,false);assert.equal("price" in r,false);}
+ const mismatch=await reviewTwelveDataPilotIdentity({...opts,transport:async(url)=>{const res=await transport(url);const body=await res.json();if(new URL(url).searchParams.has("isin"))body.values[0].close="74";return Response.json(body);}});
+ assert.ok(mismatch.every(r=>r.status==="UNAVAILABLE"));
 });
