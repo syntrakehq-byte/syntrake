@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeAnnualFundamentals, type AnnualStatement } from "../intelligence/fundamentalAnalysis";
+import { analyzeAnnualFundamentals, analyzeReviewedOperatingCapital, type AnnualStatement } from "../intelligence/fundamentalAnalysis";
 const issuerId="11111111-1111-4111-8111-111111111111";
 const ctx={issuerId,asOf:"2026-12-04T20:00:00.000Z",observedAt:"2026-12-04T20:00:01.000Z",approvedRightsPolicyId:"annual-analysis"};
 const statement:AnnualStatement={issuerId,reportingCurrency:"USD",accountingBasis:"US_GAAP",
@@ -68,4 +68,34 @@ test("current annual evidence expires after 450 calendar days; prior comparison 
 test("does not compute comparative growth from a reused revision identifier",()=>{
   const r=analyzeAnnualFundamentals(envelope(),{...previous,revisionId:"current"},ctx);
   assert.equal(r.metrics.revenueGrowth.reason,"NO_COMPARABLE_PERIOD");assert.deepEqual(r.revisionIds,["current"]);
+});
+
+const capitalReview={...envelope(),revisionId:"reviewed-capital",rights:{policyId:"review-policy",display:true,retentionUntil:null},
+ value:{issuerId,currency:"USD",accountingBasis:"US_GAAP",periodStart:statement.periodStart,periodEnd:statement.periodEnd,
+  annualRevisionId:"current",priorAnnualRevisionId:"prior",reviewEvidenceId:"fixture-independent-review",coverage:"REVIEWED_OPERATING_CAPITAL_V1",
+  operatingTaxRateBps:2500,openingInvestedCapital:"800",closingInvestedCapital:"1200",operatingDepreciationAndAmortization:"30",comprehensiveInterestBearingDebt:"250"}};
+test("reviewed operating capital calculates exact ROIC, operating EBITDA and comprehensive debt",()=>{
+ const r=analyzeReviewedOperatingCapital(envelope(),previous,capitalReview,ctx,"review-policy");
+ assert.equal(r.status,"AVAILABLE");assert.equal(r.authority,"NONE");assert.deepEqual(r.revisionIds,["current","prior","reviewed-capital"]);
+ assert.deepEqual(Object.fromEntries(Object.entries(r.metrics).map(([k,v])=>[k,v.value])),{
+  returnOnInvestedCapital:"0.150000",operatingEbitda:"230.000000",totalInterestBearingDebt:"250.000000",reviewedNetDebt:"-50.000000"});
+});
+test("reviewed capital rejects stale, unauthorized, cross-issuer and mismatched annual revisions",()=>{
+ for(const review of [null,{...capitalReview,rights:{...capitalReview.rights,retentionUntil:ctx.asOf}},
+  {...capitalReview,value:{...capitalReview.value,issuerId:"22222222-2222-4222-8222-222222222222"}},
+  {...capitalReview,value:{...capitalReview.value,annualRevisionId:"wrong"}},
+  {...capitalReview,revisionId:"current"},
+  {...capitalReview,value:{...capitalReview.value,currency:"EUR"}},
+  {...capitalReview,value:{...capitalReview.value,periodEnd:"2024-12-31"}}]){
+  const r=analyzeReviewedOperatingCapital(envelope(),previous,review,ctx,"review-policy");assert.equal(r.status,"UNAVAILABLE");assert.ok(Object.values(r.metrics).every(m=>m.value===null));
+ }
+ assert.equal(analyzeReviewedOperatingCapital(envelope(),previous,capitalReview,ctx,"wrong").status,"UNAVAILABLE");
+});
+test("reviewed metrics abstain individually on missing, inconsistent, or nonpositive inputs",()=>{
+ const review={...capitalReview,value:{...capitalReview.value,openingInvestedCapital:"0",operatingDepreciationAndAmortization:null,comprehensiveInterestBearingDebt:"251"}};
+ const r=analyzeReviewedOperatingCapital(envelope(),previous,review,ctx,"review-policy");
+ assert.equal(r.metrics.returnOnInvestedCapital.reason,"NONPOSITIVE_DENOMINATOR");assert.equal(r.metrics.operatingEbitda.value,null);assert.equal(r.metrics.reviewedNetDebt.value,null);
+ assert.equal(analyzeReviewedOperatingCapital(envelope(),null,capitalReview,ctx,"review-policy").metrics.returnOnInvestedCapital.reason,"NO_COMPARABLE_PERIOD");
+ const explicitZero={...capitalReview,value:{...capitalReview.value,operatingTaxRateBps:0,operatingDepreciationAndAmortization:"0"}};
+ const z=analyzeReviewedOperatingCapital(envelope(),previous,explicitZero,ctx,"review-policy");assert.equal(z.metrics.returnOnInvestedCapital.value,"0.200000");assert.equal(z.metrics.operatingEbitda.value,"200.000000");
 });

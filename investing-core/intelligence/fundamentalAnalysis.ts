@@ -139,3 +139,58 @@ export function calculateCapitalEfficiencyMetrics(s:AnnualFacts,prior:AnnualFact
     liabilitiesToAssets:ratio(amount(cur?.totalLiabilities??null),assets),
   };
 }
+
+// Reviewed annual operating-capital adjustments must come from an independent
+// server-side evidence process, never inferred from partial SEC debt subtotals.
+const reviewedAmount=z.string().regex(/^(?:0|[1-9][0-9]{0,23})(?:[.][0-9]{1,6})?$/);
+const reviewedCapitalSchema=z.object({
+  issuerId:z.uuid(),currency:z.string().regex(/^[A-Z]{3}$/),accountingBasis:z.enum(["US_GAAP","IFRS"]),
+  periodStart:z.iso.date(),periodEnd:z.iso.date(),annualRevisionId:z.string().min(1).max(256),
+  priorAnnualRevisionId:z.string().min(1).max(256).nullable(),
+  reviewEvidenceId:z.string().min(1).max(256),coverage:z.literal("REVIEWED_OPERATING_CAPITAL_V1"),
+  operatingTaxRateBps:z.number().int().min(0).max(10000).nullable(),
+  openingInvestedCapital:reviewedAmount.nullable(),closingInvestedCapital:reviewedAmount.nullable(),
+  operatingDepreciationAndAmortization:reviewedAmount.nullable(),comprehensiveInterestBearingDebt:reviewedAmount.nullable(),
+}).strict();
+type ReviewedCapital=z.infer<typeof reviewedCapitalSchema>;
+const reviewedMetricNames=["returnOnInvestedCapital","operatingEbitda","totalInterestBearingDebt","reviewedNetDebt"] as const;
+/** Calculation boundary only. An independently reviewed envelope is required;
+ * structural validation is not authentication of the underlying accounting review.
+ * This function has no source adapter, investment authority or persistence. */
+export function analyzeReviewedOperatingCapital(currentRaw:unknown,priorRaw:unknown,reviewRaw:unknown,context:Context,approvedReviewPolicyId:string){
+  // Reuse the canonical temporal, issuer and rights checks, including current freshness.
+  const base=analyzeAnnualFundamentals(currentRaw,priorRaw,context);
+  const unavailable=()=>({status:"UNAVAILABLE" as const,authority:"NONE" as const,revisionIds:[] as string[],
+    metrics:Object.fromEntries(reviewedMetricNames.map(n=>[n,missing("EVIDENCE_UNAVAILABLE")])) as Record<typeof reviewedMetricNames[number],Metric>});
+  if(base.status==="UNAVAILABLE"||!z.string().min(1).max(256).safeParse(approvedReviewPolicyId).success)return unavailable();
+  const current=accept(currentRaw,context);if(!current)return unavailable();
+  let review:DataEnvelope<ReviewedCapital>;
+  try{review=validateEnvelope(reviewRaw,(x):x is ReviewedCapital=>reviewedCapitalSchema.safeParse(x).success);}catch{return unavailable();}
+  if(review.status!=="AVAILABLE"||review.schemaVersion!=="1.0"||review.quality.flags.length!==0||
+    review.rights.policyId!==approvedReviewPolicyId||!review.rights.display||
+    (review.rights.retentionUntil!==null&&Date.parse(review.rights.retentionUntil)<=Date.parse(context.observedAt))||
+    !review.publishedAt||Date.parse(review.publishedAt)<Date.parse(current.asKnownAt)||
+    Date.parse(review.publishedAt)>Date.parse(review.asKnownAt)||Date.parse(review.firstSeenAt)>Date.parse(review.asKnownAt)||
+    [review.publishedAt,review.firstSeenAt,review.ingestedAt,review.asKnownAt].some(x=>Date.parse(x)>Date.parse(context.asOf))||
+    base.revisionIds.includes(review.revisionId))return unavailable();
+  const r=review.value,s=current.value;
+  if(r.issuerId!==s.issuerId||r.currency!==s.reportingCurrency||r.accountingBasis!==s.accountingBasis||
+    r.periodStart!==s.periodStart||r.periodEnd!==s.periodEnd||r.annualRevisionId!==current.revisionId)return unavailable();
+  const prior=accept(priorRaw,context);
+  const matchedPrior=prior&&base.revisionIds[1]===prior.revisionId&&r.priorAnnualRevisionId===prior.revisionId&&
+    Date.parse(review.publishedAt)>=Date.parse(prior.asKnownAt);
+  const oi=amount(s.operatingIncome),opening=amount(r.openingInvestedCapital),closing=amount(r.closingInvestedCapital),da=amount(r.operatingDepreciationAndAmortization),debt=amount(r.comprehensiveInterestBearingDebt),baseDebt=amount(s.totalDebt);
+  const consistentDebt=debt!==null&&(baseDebt===null||baseDebt===debt)?debt:null;
+  // ROIC = after-tax operating income / average reviewed operating invested capital.
+  // Apply the reviewed operating tax rate and average denominator without intermediate rounding.
+  const roic=!matchedPrior?missing("NO_COMPARABLE_PERIOD"):
+    oi===null||opening===null||closing===null||r.operatingTaxRateBps===null?missing("MISSING_INPUT"):
+    opening<=0n||closing<=0n?missing("NONPOSITIVE_DENOMINATOR"):
+    ratio(2n*oi*BigInt(10000-r.operatingTaxRateBps),(opening+closing)*10000n);
+  const metrics={returnOnInvestedCapital:roic,
+    operatingEbitda:numeric(oi===null||da===null?null:oi+da),
+    totalInterestBearingDebt:numeric(consistentDebt),reviewedNetDebt:numeric(subtract(consistentDebt,amount(s.cashAndEquivalents)))};
+  const count=Object.values(metrics).filter(m=>m.value!==null).length;
+  return {status:count===0?"UNAVAILABLE" as const:count===reviewedMetricNames.length?"AVAILABLE" as const:"PARTIAL" as const,
+    authority:"NONE" as const,revisionIds:[...base.revisionIds,review.revisionId],metrics};
+}
