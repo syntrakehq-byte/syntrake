@@ -1,14 +1,27 @@
 import assert from "node:assert/strict";
 import {readSecIssuerCatalog} from "../market-data-core/secIssuerCatalog";
-import {readOpenFigiEvidence} from "../market-data-core/openFigiEvidence";
+import {readOpenFigiEvidence,corroborateOpenFigiCrosswalk} from "../market-data-core/openFigiEvidence";
+import {readNasdaqDirectory,screenNasdaqResearchUniverse} from "../market-data-core/nasdaqResearchUniverse";
+import {readFileSync} from "node:fs";
+import {z} from "zod";
 async function main(){
  const sec=await readSecIssuerCatalog({userAgent:"SYNTRAKE Registry Research security@syntrake.com"});
- const rows=await readOpenFigiEvidence(sec,["AAPL","MSFT"].map(ticker=>({ticker,mic:"XNGS" as const,currency:"USD" as const})));
+ const evidenceFile=process.argv[2];
+ if(!evidenceFile)throw Error("NPORT_EVIDENCE_FILE_REQUIRED");
+ const evidence=z.object({sourceUri:z.literal("https://www.sec.gov/Archives/edgar/data/919160/000139834426020820/primary_doc.xml"),hash:z.string().regex(/^[a-f0-9]{64}$/),observedAt:z.iso.datetime(),
+ reportDate:z.iso.date(),rows:z.array(z.object({ticker:z.enum(["AAPL","MSFT"]),isin:z.string(),name:z.string(),currency:z.literal("USD")})).length(2)}).parse(JSON.parse(readFileSync(evidenceFile,"utf8")));
+ const directory=await readNasdaqDirectory();
+ const screen=screenNasdaqResearchUniverse(sec,directory,new Date().toISOString());
+ const jobs=evidence.rows.map(r=>{const x=screen.candidates.find(c=>c.ticker===r.ticker);
+   assert.ok(x);return {ticker:r.ticker,mic:x.mic,currency:r.currency};});
+ const rows=await readOpenFigiEvidence(sec,[...jobs,...jobs.map((q,i)=>({...q,isin:evidence.rows[i].isin}))]);
  for(const row of rows)console.log("OPENFIGI_LIVE_EVIDENCE",JSON.stringify(row));
  for(const row of rows){
   assert.equal(row.reason,"SUPPORTING_MATCH");assert.equal(row.authority,"NONE");assert.ok(row.figi);
  }
  assert.notEqual(rows[0].figi?.shareClassFIGI,rows[1].figi?.shareClassFIGI);
- console.log("OPENFIGI_LIVE_PASS",{count:rows.length,canonicalPromotions:0});
+ const crosswalk=jobs.map((_,i)=>corroborateOpenFigiCrosswalk(rows[i],rows[i+jobs.length]));
+ for(const r of crosswalk){assert.equal(r.status,"CORROBORATED_FOR_REVIEW");console.log("CANONICAL_CROSSWALK_REVIEW",JSON.stringify({result:r,nport:evidence.sourceUri,nportHash:evidence.hash,nportObservedAt:evidence.observedAt,reportDate:evidence.reportDate,nasdaqHash:screen.nasdaqHash,authority:"NONE"}));}
+ console.log("OPENFIGI_LIVE_PASS",{count:crosswalk.length,canonicalPromotions:0});
 }
 main().catch(e=>{console.error("OPENFIGI_LIVE_FAILED",e instanceof Error?e.message:"UNKNOWN");process.exitCode=1;});

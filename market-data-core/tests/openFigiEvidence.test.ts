@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {parseSecIssuerCatalog} from "../secIssuerCatalog";
-import {parseOpenFigiEvidence,readOpenFigiEvidence,OPENFIGI_MAPPING_URL} from "../openFigiEvidence";
+import {parseOpenFigiEvidence,readOpenFigiEvidence,OPENFIGI_MAPPING_URL,corroborateOpenFigiCrosswalk} from "../openFigiEvidence";
 const t="2026-12-05T05:30:00.000Z";
 const sec=parseSecIssuerCatalog(JSON.stringify({fields:["cik","name","ticker","exchange"],data:[[320193,"Apple Inc.","AAPL","Nasdaq"]]}),t);
 const q=[{ticker:"AAPL",mic:"XNAS" as const,currency:"USD" as const}];
@@ -41,4 +41,16 @@ test("one fixed-host POST, no redirect, no retries on 429",async()=>{
 test("operating and segment MICs are distinct lookup filters, never inferred listing proof",()=>{
  const r=parseOpenFigiEvidence(sec,[{...q[0],mic:"XNGS"}],JSON.stringify([{data:[row]}]),t)[0];
  assert.equal(r.requestedMic,"XNGS");assert.equal(r.authority,"NONE");
+});
+
+test("independent ISIN request must corroborate every FIGI scope, not merely ticker",async()=>{
+ const jobs=[q[0],{...q[0],isin:"US0378331005"}];
+ const r=await readOpenFigiEvidence(sec,jobs,{clock:()=>new Date(t),transport:async(_url,init)=>{
+   const body=JSON.parse(String(init?.body));assert.equal(body[1].idType,"ID_ISIN");assert.equal(body[1].idValue,"US0378331005");
+   return Response.json([{data:[row]},{data:[row]}]);}});
+ const matched=corroborateOpenFigiCrosswalk(r[0],r[1]);assert.equal(matched.status,"CORROBORATED_FOR_REVIEW");assert.equal(matched.authority,"NONE");
+ const bad={...r[1],figi:{...row,shareClassFIGI:"BBG001S5S399"}};
+ assert.equal(corroborateOpenFigiCrosswalk(r[0],bad).status,"UNAVAILABLE");
+ assert.equal(corroborateOpenFigiCrosswalk(r[0],{...r[1],issuerCik:"0000789019"}).status,"UNAVAILABLE");
+ assert.throws(()=>parseOpenFigiEvidence(sec,[{...q[0],isin:"US0378331000"}],JSON.stringify([{data:[row]}]),t));
 });
