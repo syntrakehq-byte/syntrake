@@ -161,3 +161,17 @@ test("capital efficiency extracts exact units and periods, preserves prior hashe
  assert.equal(calculateCapitalEfficiencyMetrics(bad.current,bad.prior,bad.capitalEfficiency.current,bad.capitalEfficiency.prior,bad.supplement.current).operatingIncomePlusReportedDA.value,null);
  assert.equal(calculateCapitalEfficiencyMetrics(e.current,e.prior,{...e.capitalEfficiency.current,weightedAverageDilutedShares:"0"},e.capitalEfficiency.prior,e.supplement.current).weightedAverageDilutedShareGrowth.value,null);
 });
+
+test("issuer research shares the recent capital extraction without a fabricated canonical identity",()=>{
+ const x=company(),g=x.facts["us-gaap"],latest="0000320193-26-000002";
+ const recent={accessionNumber:[latest,accn],reportDate:["2026-09-30","2025-12-31"],filingDate:["2026-11-01","2026-02-01"],acceptanceDateTime:["2026-11-01T10:00:00.000Z","2026-02-01T10:00:00.000Z"],form:["10-Q","10-K"]};
+ const q={val:350,end:"2026-09-30",accn:latest,form:"10-Q",filed:"2026-11-01"};
+ const facts={...x,facts:{"us-gaap":{...g,CashAndCashEquivalentsAtCarryingValue:unit(fact(300,undefined),q)}}};
+ const submissions={...filings,filings:{recent}};
+ const r=normalizeSecIssuerAnnualResearch(facts,submissions,mapping.cik,observedAt),canonical=normalizeSecAnnualStatements(facts,submissions,mapping,observedAt);
+ assert.ok(r.capital&&canonical.capital);assert.equal(r.capital.accession,latest);assert.equal(r.capital.revisionId,canonical.capital.revisionId);
+ assert.deepEqual(r.capital.facts,canonical.capital.facts);assert.equal("issuerId" in r.capital,false);assert.equal(r.capital.bridgeAuthority,"NONE");
+ assert.equal(r.capital.facts.find(f=>f.tag==="CashAndCashEquivalentsAtCarryingValue")?.value,"350");
+ assert.equal(r.capital.facts.find(f=>f.tag==="PreferredStockValue")?.value,null);
+ assert.equal(normalizeSecIssuerAnnualResearch(company(),filings,mapping.cik,observedAt).capital,null);
+});
