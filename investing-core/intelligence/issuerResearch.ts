@@ -3,7 +3,7 @@ import {screenNasdaqResearchUniverse,type NasdaqDirectory} from "../../market-da
 import {readOpenFigiEvidence} from "../../market-data-core/openFigiEvidence";
 import type {SecIssuerSnapshot} from "../../market-data-core/secIssuerCatalog";
 import {readSecIssuerAnnualResearch,SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
-import {calculateAnnualMetrics,isCurrentAnnualPeriod} from "./fundamentalAnalysis";
+import {calculateAnnualMetrics,calculateAnnualSupplementMetrics,isCurrentAnnualPeriod} from "./fundamentalAnalysis";
 
 const time=z.iso.datetime({precision:3});
 const token=z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/);
@@ -51,8 +51,9 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
       rows.push({...base,status:"FINANCIAL_EVIDENCE_STALE" as const,financials:null});continue;
     }
     const metrics=calculateAnnualMetrics(e.current,e.prior);
+    const supplementaryMetrics=calculateAnnualSupplementMetrics(e.current,e.prior,e.supplement.current,e.supplement.prior);
     rows.push({...base,status:classify(metrics),financials:{scope:e.scope,reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
-     observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics}});
+     observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics,supplementaryMetrics,supplementRevisionId:e.supplement.revisionId}});
    }catch{
     rows.push({...base,status:"FINANCIAL_EVIDENCE_UNAVAILABLE" as const,financials:null});
    }

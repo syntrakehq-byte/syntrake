@@ -24,3 +24,10 @@ export const annualFactsSchema = annualFields.refine(isAnnual,"annual period req
 export const statementSchema = z.object({issuerId:z.uuid(),...annualFields.shape}).strict().refine(isAnnual,"annual period required");
 export type AnnualFacts=z.infer<typeof annualFactsSchema>;
 export type AnnualStatement = z.infer<typeof statementSchema>;
+
+/** Separate versioned research facts: never mutate V1 statement serialization or revision IDs. */
+export const annualSupplementSchema = z.object({
+  periodEnd:z.iso.date(),grossProfit:signed.nullable(),totalAssets:nonnegative.nullable(),
+  parentEquity:signed.nullable(),consolidatedNetIncome:signed.nullable(),
+}).strict();
+export type AnnualSupplement = z.infer<typeof annualSupplementSchema>;

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { validateEnvelope, type DataEnvelope } from "../../market-data-core/contracts";
-import { statementSchema, type AnnualStatement, type AnnualFacts } from "../../market-data-core/annualStatement";
+import { statementSchema, annualSupplementSchema, type AnnualStatement, type AnnualFacts } from "../../market-data-core/annualStatement";
 export type { AnnualStatement } from "../../market-data-core/annualStatement";
 
 const timestamp = z.iso.datetime({precision:3});
@@ -92,4 +92,31 @@ export function calculateAnnualMetrics(s:AnnualFacts,prior:AnnualFacts|null){
     revenueGrowth:p?ratio(subtract(revenue,amount(p.revenue)),amount(p.revenue)):missing("NO_COMPARABLE_PERIOD"),
   };
   return metrics;
+}
+
+/** Research-only supplementary ratios from the same validated annual filing.
+ * No EBIT/EBITDA/ROIC approximations or inferred missing balance items.
+ * Opening and closing balances must both be positive for average-denominator ratios.
+ * Parent net income and parent equity are matched; ROA uses consolidated ProfitLoss.
+ * Caller must authenticate source, rights, revision and issuer before invoking.
+ */
+export function calculateAnnualSupplementMetrics(s:AnnualFacts,prior:AnnualFacts|null,currentRaw:unknown,priorRaw:unknown){
+  const currentParsed=annualSupplementSchema.safeParse(currentRaw),priorParsed=annualSupplementSchema.safeParse(priorRaw);
+  const c=currentParsed.success&&currentParsed.data.periodEnd===s.periodEnd?currentParsed.data:null;
+  const p=prior&&priorParsed.success&&priorParsed.data.periodEnd===prior.periodEnd&&
+    s.reportingCurrency===prior.reportingCurrency&&s.accountingBasis===prior.accountingBasis&&Date.parse(s.periodStart)-Date.parse(prior.periodEnd)===86400000?priorParsed.data:null;
+  function avgRatio(n:bigint|null,closing:bigint|null,opening:bigint|null):Metric{
+    if(!p)return missing("NO_COMPARABLE_PERIOD");
+    if(n===null||closing===null||opening===null)return missing("MISSING_INPUT");
+    if(closing<=0n||opening<=0n)return missing("NONPOSITIVE_DENOMINATOR");
+    // 2*n/(opening+closing), no intermediate rounding.
+    return ratio(2n*n,closing+opening);
+  }
+  return {
+    grossMargin:ratio(amount(c?.grossProfit??null),amount(s.revenue)),
+    returnOnParentEquity:avgRatio(amount(s.netIncome),amount(c?.parentEquity??null),amount(p?.parentEquity??null)),
+    returnOnAssets:avgRatio(amount(c?.consolidatedNetIncome??null),amount(c?.totalAssets??null),amount(p?.totalAssets??null)),
+    assetTurnover:avgRatio(amount(s.revenue),amount(c?.totalAssets??null),amount(p?.totalAssets??null)),
+    parentEquityToAssets:ratio(amount(c?.parentEquity??null),amount(c?.totalAssets??null)),
+  };
 }

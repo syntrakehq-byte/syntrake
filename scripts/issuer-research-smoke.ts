@@ -14,6 +14,9 @@ async function main(){
   console.log("ISSUER_RESEARCH_LIVE",JSON.stringify(row));
   assert.ok(row.financials);assert.ok(row.financials.metrics.operatingMargin.value!==null);
   assert.ok(row.financials.metrics.freeCashFlow.value!==null);
+  assert.ok(row.financials.supplementaryMetrics.grossMargin.value!==null);
+  assert.ok(row.financials.supplementaryMetrics.assetTurnover.value!==null);
+  assert.match(row.financials.supplementRevisionId,/^sha256:[a-f0-9]{64}$/);
   assert.equal(row.instrumentEligibility,"UNAVAILABLE");assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);
  }
  console.log("ISSUER_RESEARCH_LIVE_PASS",{count:r.rows.length,eligible:0});

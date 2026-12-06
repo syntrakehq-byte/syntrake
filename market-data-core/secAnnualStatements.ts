@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { annualFactsSchema, statementSchema, type AnnualFacts, type AnnualStatement } from "./annualStatement";
+import { annualFactsSchema, statementSchema, annualSupplementSchema, type AnnualFacts, type AnnualStatement, type AnnualSupplement } from "./annualStatement";
 import { validateEnvelope, type DataEnvelope } from "./contracts";
 import { collectCapitalFacts, type SecCapitalInventory } from "./secCapitalFacts";
 
@@ -54,7 +54,8 @@ function value(gaap:Obj,tags:readonly string[],f:Filing,start:string|null,end:st
   const values=[...new Set(matches.map(x=>String(x.val)))];
   return values.length===1?values[0]:null;
 }
-type Evidence=Readonly<{current:DataEnvelope<AnnualStatement>;prior:DataEnvelope<AnnualStatement>|null;accession:string;filingAcceptedAt:string;observedAt:string;capital:SecCapitalInventory|null}>;
+type AnnualSupplementEvidence=Readonly<{schemaVersion:"1.0";current:AnnualSupplement;prior:AnnualSupplement|null;revisionId:string;scope:"SEC_ANNUAL_SUPPLEMENT";authority:"NONE"}>;
+type Evidence=Readonly<{current:DataEnvelope<AnnualStatement>;prior:DataEnvelope<AnnualStatement>|null;accession:string;filingAcceptedAt:string;observedAt:string;capital:SecCapitalInventory|null;supplement:AnnualSupplementEvidence}>;
 /** Shared extraction keyed only by official SEC issuer identity. */
 function extractAnnualFacts(companyFacts:unknown,submissions:unknown,cik:string,observedAt:string){
   if(!/^[0-9]{10}$/.test(cik)||cik==="0000000000")throw Error("SEC_CIK_INVALID");
@@ -78,7 +79,17 @@ function extractAnnualFacts(companyFacts:unknown,submissions:unknown,cik:string,
   const start=currentStarts[0];
   const priorEnd=new Date(Date.parse(start)-86400000).toISOString().slice(0,10);
   const priorStarts=starts(gaap,f,priorEnd);
-  return {root,filing:f,current:make(start,f.reportDate),prior:priorStarts.length===1?make(priorStarts[0],priorEnd):null};
+  const current=make(start,f.reportDate),prior=priorStarts.length===1?make(priorStarts[0],priorEnd):null;
+  const extra=(s:AnnualFacts):AnnualSupplement=>annualSupplementSchema.parse({periodEnd:s.periodEnd,
+    grossProfit:value(gaap,["GrossProfit"],f,s.periodStart,s.periodEnd),
+    totalAssets:value(gaap,["Assets"],f,null,s.periodEnd,true),
+    parentEquity:value(gaap,["StockholdersEquity"],f,null,s.periodEnd),
+    // ProfitLoss includes noncontrolling interests; NetIncomeLoss is attributable to parent.
+    consolidatedNetIncome:value(gaap,["ProfitLoss"],f,s.periodStart,s.periodEnd)});
+  const extraCurrent=extra(current),extraPrior=prior?extra(prior):null;
+  const supplement:AnnualSupplementEvidence={schemaVersion:"1.0",scope:"SEC_ANNUAL_SUPPLEMENT",authority:"NONE",current:extraCurrent,prior:extraPrior,
+    revisionId:"sha256:"+createHash("sha256").update(JSON.stringify(["SEC_ANNUAL_SUPPLEMENT_V1",cik,f.accn,current,prior,extraCurrent,extraPrior])).digest("hex")};
+  return {root,filing:f,current,prior,supplement};
 }
 /** Caller must supply a server-reviewed issuer/CIK mapping, never a ticker guess or client-supplied identity. */
 export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:unknown,mapping:Mapping,observedAt:string):Evidence{
@@ -99,7 +110,7 @@ export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:un
   let capital:SecCapitalInventory|null=null;
   try { capital=collectCapitalFacts(root,m,filing(submissions,m.cik,observedAt,true),observedAt); } catch { /* No fallback to old capital or guessed facts. */ }
   return {current:make(extracted.current),prior:extracted.prior?make(extracted.prior):null,
-    accession:f.accn,filingAcceptedAt:f.acceptedAt,observedAt,capital};
+    accession:f.accn,filingAcceptedAt:f.acceptedAt,observedAt,capital,supplement:extracted.supplement};
 }
 type Transport=(url:string,init:RequestInit)=>Promise<Response>;
 async function readJson(url:string,ua:string,transport:Transport):Promise<unknown>{
@@ -119,7 +130,7 @@ export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submission
   return {scope:"SEC_ISSUER_RESEARCH" as const,authority:"NONE" as const,cik,observedAt,
     accession:e.filing.accn,filingAcceptedAt:e.filing.acceptedAt,
     sourceUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(cik))+"/"+e.filing.accn.replaceAll("-","")+"/"+e.filing.accn+"-index.htm",
-    rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,
+    rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,supplement:e.supplement,
     revisionIds:e.prior?[revision(e.current),revision(e.prior)]:[revision(e.current)]};
 }
 type ReadOptions={userAgent:string;transport?:Transport;clock?:()=>Date};
