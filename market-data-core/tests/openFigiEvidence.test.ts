@@ -49,7 +49,8 @@ test("independent ISIN request must corroborate every FIGI scope, not merely tic
    const body=JSON.parse(String(init?.body));assert.equal(body[1].idType,"ID_ISIN");assert.equal(body[1].idValue,"US0378331005");
    return Response.json([{data:[row]},{data:[row]}]);}});
  const matched=corroborateOpenFigiCrosswalk(r[0],r[1]);assert.equal(matched.status,"CORROBORATED_FOR_REVIEW");assert.equal(matched.authority,"NONE");
- const bad={...r[1],figi:{...row,shareClassFIGI:"BBG001S5S399"}};
+ assert.ok(r[1].figi);
+ const bad={...r[1],figi:{...r[1].figi,shareClassFIGI:"BBG001S5S399"}};
  assert.equal(corroborateOpenFigiCrosswalk(r[0],bad).status,"UNAVAILABLE");
  assert.equal(corroborateOpenFigiCrosswalk(r[0],{...r[1],issuerCik:"0000789019"}).status,"UNAVAILABLE");
  assert.throws(()=>parseOpenFigiEvidence(sec,[{...q[0],isin:"US0378331000"}],JSON.stringify([{data:[row]}]),t));
