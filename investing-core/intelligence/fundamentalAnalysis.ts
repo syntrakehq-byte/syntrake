@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { validateEnvelope, type DataEnvelope } from "../../market-data-core/contracts";
-import { statementSchema, type AnnualStatement, type AnnualFacts } from "../../market-data-core/annualStatement";
+import { statementSchema, annualSupplementSchema, annualCapitalEfficiencySchema, type AnnualStatement, type AnnualFacts } from "../../market-data-core/annualStatement";
 export type { AnnualStatement } from "../../market-data-core/annualStatement";
 
 const timestamp = z.iso.datetime({precision:3});
@@ -9,6 +9,15 @@ type Metric = Readonly<{value:string; reason:null} | {value:null; reason:Reason}
 const names = ["operatingMargin","netMargin","freeCashFlow","freeCashFlowMargin","currentRatio","netDebt","revenueGrowth"] as const;
 type MetricName = typeof names[number];
 const SCALE = 1000000n;
+
+/** Existing IC5 research freshness bound, shared with canonical current annual evidence.
+ * Evaluate at the decision cutoff (not today when replaying a historical decision).
+ * Prior comparable annual statements are intentionally exempt. */
+export const MAX_CURRENT_ANNUAL_AGE_DAYS = 450;
+export function isCurrentAnnualPeriod(periodEnd:string,asOf:string):boolean {
+  const age=(Date.parse(asOf.slice(0,10))-Date.parse(periodEnd))/86400000;
+  return Number.isFinite(age)&&age>=0&&age<=MAX_CURRENT_ANNUAL_AGE_DAYS;
+}
 function amount(s: string | null): bigint | null {
   if (s === null) return null;
   const [whole,fraction=""] = s.replace(/^-/,"").split(".");
@@ -57,11 +66,11 @@ export function analyzeAnnualFundamentals(currentRaw:unknown,priorRaw:unknown,co
     approvedRightsPolicyId:z.string().min(1).max(256)}).strict().safeParse(context);
   if(!valid.success||Date.parse(context.asOf)>Date.parse(context.observedAt)) throw new Error("FUNDAMENTAL_CONTEXT_INVALID");
   const current=accept(currentRaw,context);
-  if(!current) return {status:"UNAVAILABLE" as const,issuerId:context.issuerId,asOf:context.asOf,
+  if(!current||!isCurrentAnnualPeriod(current.value.periodEnd,context.asOf)) return {status:"UNAVAILABLE" as const,issuerId:context.issuerId,asOf:context.asOf,
     reportingCurrency:null,periodEnd:null,revisionIds:[] as string[],
     metrics:Object.fromEntries(names.map(name=>[name,missing("EVIDENCE_UNAVAILABLE")])) as Record<MetricName,Metric>};
   const s=current.value, prior=accept(priorRaw,context);
-  const p=prior&&comparable(s,prior.value)?prior:null;
+  const p=prior&&prior.revisionId!==current.revisionId&&comparable(s,prior.value)?prior:null;
   const metrics=calculateAnnualMetrics(s,p?.value??null);
   const n=Object.values(metrics).filter(x=>x.value!==null).length;
   return {status:n===0?"UNAVAILABLE" as const:n===names.length?"AVAILABLE" as const:"PARTIAL" as const,
@@ -83,4 +92,105 @@ export function calculateAnnualMetrics(s:AnnualFacts,prior:AnnualFacts|null){
     revenueGrowth:p?ratio(subtract(revenue,amount(p.revenue)),amount(p.revenue)):missing("NO_COMPARABLE_PERIOD"),
   };
   return metrics;
+}
+
+/** Research-only supplementary ratios from the same validated annual filing.
+ * No EBIT/EBITDA/ROIC approximations or inferred missing balance items.
+ * Opening and closing balances must both be positive for average-denominator ratios.
+ * Parent net income and parent equity are matched; ROA uses consolidated ProfitLoss.
+ * Caller must authenticate source, rights, revision and issuer before invoking.
+ */
+export function calculateAnnualSupplementMetrics(s:AnnualFacts,prior:AnnualFacts|null,currentRaw:unknown,priorRaw:unknown){
+  const currentParsed=annualSupplementSchema.safeParse(currentRaw),priorParsed=annualSupplementSchema.safeParse(priorRaw);
+  const c=currentParsed.success&&currentParsed.data.periodEnd===s.periodEnd?currentParsed.data:null;
+  const p=prior&&priorParsed.success&&priorParsed.data.periodEnd===prior.periodEnd&&
+    s.reportingCurrency===prior.reportingCurrency&&s.accountingBasis===prior.accountingBasis&&Date.parse(s.periodStart)-Date.parse(prior.periodEnd)===86400000?priorParsed.data:null;
+  function avgRatio(n:bigint|null,closing:bigint|null,opening:bigint|null):Metric{
+    if(!p)return missing("NO_COMPARABLE_PERIOD");
+    if(n===null||closing===null||opening===null)return missing("MISSING_INPUT");
+    if(closing<=0n||opening<=0n)return missing("NONPOSITIVE_DENOMINATOR");
+    // 2*n/(opening+closing), no intermediate rounding.
+    return ratio(2n*n,closing+opening);
+  }
+  return {
+    grossMargin:ratio(amount(c?.grossProfit??null),amount(s.revenue)),
+    returnOnParentEquity:avgRatio(amount(s.netIncome),amount(c?.parentEquity??null),amount(p?.parentEquity??null)),
+    returnOnAssets:avgRatio(amount(c?.consolidatedNetIncome??null),amount(c?.totalAssets??null),amount(p?.totalAssets??null)),
+    assetTurnover:avgRatio(amount(s.revenue),amount(c?.totalAssets??null),amount(p?.totalAssets??null)),
+    parentEquityToAssets:ratio(amount(c?.parentEquity??null),amount(c?.totalAssets??null)),
+  };
+}
+
+/** Explicit descriptive measures only: reported D&A is not necessarily operating D&A;
+ * weighted-average diluted shares are an EPS denominator, not point-in-time dilution.
+ * Neither metric is a substitute for an audited EBITDA or equity bridge. */
+export function calculateCapitalEfficiencyMetrics(s:AnnualFacts,prior:AnnualFacts|null,currentRaw:unknown,priorRaw:unknown,supplementRaw:unknown){
+  const parsed=annualCapitalEfficiencySchema.safeParse(currentRaw),prev=annualCapitalEfficiencySchema.safeParse(priorRaw),extra=annualSupplementSchema.safeParse(supplementRaw);
+  const cur=parsed.success&&parsed.data.periodEnd===s.periodEnd?parsed.data:null;
+  const p=prior&&prev.success&&prev.data.periodEnd===prior.periodEnd&&s.reportingCurrency===prior.reportingCurrency&&s.accountingBasis===prior.accountingBasis&&Date.parse(s.periodStart)-Date.parse(prior.periodEnd)===86400000?prev.data:null;
+  const assets=extra.success&&extra.data.periodEnd===s.periodEnd?amount(extra.data.totalAssets):null;
+  const da=amount(cur?.reportedDepreciationAndAmortization??null),oi=amount(s.operatingIncome);
+  const shares=amount(cur?.weightedAverageDilutedShares??null),oldShares=amount(p?.weightedAverageDilutedShares??null);
+  return {
+    reportedDepreciationAndAmortization:numeric(da),
+    operatingIncomePlusReportedDA:numeric(oi===null||da===null?null:oi+da),
+    weightedAverageDilutedShares:numeric(shares===0n?null:shares),
+    weightedAverageDilutedShareGrowth:!p?missing("NO_COMPARABLE_PERIOD"):shares===0n?missing("NONPOSITIVE_DENOMINATOR"):ratio(subtract(shares,oldShares),oldShares),
+    liabilitiesToAssets:ratio(amount(cur?.totalLiabilities??null),assets),
+  };
+}
+
+// Reviewed annual operating-capital adjustments must come from an independent
+// server-side evidence process, never inferred from partial SEC debt subtotals.
+const reviewedAmount=z.string().regex(/^(?:0|[1-9][0-9]{0,23})(?:[.][0-9]{1,6})?$/);
+const reviewedCapitalSchema=z.object({
+  issuerId:z.uuid(),currency:z.string().regex(/^[A-Z]{3}$/),accountingBasis:z.enum(["US_GAAP","IFRS"]),
+  periodStart:z.iso.date(),periodEnd:z.iso.date(),annualRevisionId:z.string().min(1).max(256),
+  priorAnnualRevisionId:z.string().min(1).max(256).nullable(),
+  reviewEvidenceId:z.string().min(1).max(256),coverage:z.literal("REVIEWED_OPERATING_CAPITAL_V1"),
+  operatingTaxRateBps:z.number().int().min(0).max(10000).nullable(),
+  openingInvestedCapital:reviewedAmount.nullable(),closingInvestedCapital:reviewedAmount.nullable(),
+  operatingDepreciationAndAmortization:reviewedAmount.nullable(),comprehensiveInterestBearingDebt:reviewedAmount.nullable(),
+}).strict();
+type ReviewedCapital=z.infer<typeof reviewedCapitalSchema>;
+const reviewedMetricNames=["returnOnInvestedCapital","operatingEbitda","totalInterestBearingDebt","reviewedNetDebt"] as const;
+/** Calculation boundary only. An independently reviewed envelope is required;
+ * structural validation is not authentication of the underlying accounting review.
+ * This function has no source adapter, investment authority or persistence. */
+export function analyzeReviewedOperatingCapital(currentRaw:unknown,priorRaw:unknown,reviewRaw:unknown,context:Context,approvedReviewPolicyId:string){
+  // Reuse the canonical temporal, issuer and rights checks, including current freshness.
+  const base=analyzeAnnualFundamentals(currentRaw,priorRaw,context);
+  const unavailable=()=>({status:"UNAVAILABLE" as const,authority:"NONE" as const,revisionIds:[] as string[],
+    metrics:Object.fromEntries(reviewedMetricNames.map(n=>[n,missing("EVIDENCE_UNAVAILABLE")])) as Record<typeof reviewedMetricNames[number],Metric>});
+  if(base.status==="UNAVAILABLE"||!z.string().min(1).max(256).safeParse(approvedReviewPolicyId).success)return unavailable();
+  const current=accept(currentRaw,context);if(!current)return unavailable();
+  let review:DataEnvelope<ReviewedCapital>;
+  try{review=validateEnvelope(reviewRaw,(x):x is ReviewedCapital=>reviewedCapitalSchema.safeParse(x).success);}catch{return unavailable();}
+  if(review.status!=="AVAILABLE"||review.schemaVersion!=="1.0"||review.quality.flags.length!==0||
+    review.rights.policyId!==approvedReviewPolicyId||!review.rights.display||
+    (review.rights.retentionUntil!==null&&Date.parse(review.rights.retentionUntil)<=Date.parse(context.observedAt))||
+    !review.publishedAt||Date.parse(review.publishedAt)<Date.parse(current.asKnownAt)||
+    Date.parse(review.publishedAt)>Date.parse(review.asKnownAt)||Date.parse(review.firstSeenAt)>Date.parse(review.asKnownAt)||
+    [review.publishedAt,review.firstSeenAt,review.ingestedAt,review.asKnownAt].some(x=>Date.parse(x)>Date.parse(context.asOf))||
+    base.revisionIds.includes(review.revisionId))return unavailable();
+  const r=review.value,s=current.value;
+  if(r.issuerId!==s.issuerId||r.currency!==s.reportingCurrency||r.accountingBasis!==s.accountingBasis||
+    r.periodStart!==s.periodStart||r.periodEnd!==s.periodEnd||r.annualRevisionId!==current.revisionId)return unavailable();
+  const prior=accept(priorRaw,context);
+  const matchedPrior=prior&&base.revisionIds[1]===prior.revisionId&&r.priorAnnualRevisionId===prior.revisionId&&
+    Date.parse(review.publishedAt)>=Date.parse(prior.asKnownAt);
+  const oi=amount(s.operatingIncome),opening=amount(r.openingInvestedCapital),closing=amount(r.closingInvestedCapital),da=amount(r.operatingDepreciationAndAmortization),debt=amount(r.comprehensiveInterestBearingDebt),baseDebt=amount(s.totalDebt);
+  const consistentDebt=debt!==null&&(baseDebt===null||baseDebt===debt)?debt:null;
+  // ROIC = after-tax operating income / average reviewed operating invested capital.
+  // Apply the reviewed operating tax rate and average denominator without intermediate rounding.
+  const roic=!matchedPrior?missing("NO_COMPARABLE_PERIOD"):
+    oi===null||opening===null||closing===null||r.operatingTaxRateBps===null?missing("MISSING_INPUT"):
+    opening<=0n||closing<=0n?missing("NONPOSITIVE_DENOMINATOR"):
+    ratio(2n*oi*BigInt(10000-r.operatingTaxRateBps),(opening+closing)*10000n);
+  const metrics={returnOnInvestedCapital:roic,
+    operatingEbitda:numeric(oi===null||da===null?null:oi+da),
+    totalInterestBearingDebt:numeric(consistentDebt),reviewedNetDebt:numeric(subtract(consistentDebt,amount(s.cashAndEquivalents)))};
+  const count=Object.values(metrics).filter(m=>m.value!==null).length;
+  return {status:count===0?"UNAVAILABLE" as const:count===reviewedMetricNames.length?"AVAILABLE" as const:"PARTIAL" as const,
+    authority:"NONE" as const,revisionIds:[...base.revisionIds,review.revisionId],metrics};
 }

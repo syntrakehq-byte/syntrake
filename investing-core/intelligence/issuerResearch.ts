@@ -3,7 +3,8 @@ import {screenNasdaqResearchUniverse,type NasdaqDirectory} from "../../market-da
 import {readOpenFigiEvidence} from "../../market-data-core/openFigiEvidence";
 import type {SecIssuerSnapshot} from "../../market-data-core/secIssuerCatalog";
 import {readSecIssuerAnnualResearch,SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
-import {calculateAnnualMetrics} from "./fundamentalAnalysis";
+import {calculateAnnualMetrics,calculateAnnualSupplementMetrics,calculateCapitalEfficiencyMetrics,isCurrentAnnualPeriod} from "./fundamentalAnalysis";
+import {analyzeProjectionHistory} from "./projectionHistory";
 
 const time=z.iso.datetime({precision:3});
 const token=z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/);
@@ -40,19 +41,22 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
    const candidate=batch[i],identity=figi[i];
    const base={ticker:candidate.ticker,cik:candidate.cik,mic:candidate.mic,authority:"NONE" as const,
     instrumentEligibility:"UNAVAILABLE" as const,quote:null,valuation:null,identityEvidence:identity};
-   if(identity.reason!=="SUPPORTING_MATCH"||identity.issuerCik!==candidate.cik||!identity.figi){
+   if(identity.reason!=="SUPPORTING_MATCH"||identity.issuerCik!==candidate.cik||!identity.figi||
+      Date.parse(identity.observedAt)<Date.parse(screen.asOf)||Date.parse(identity.observedAt)-Date.parse(screen.asOf)>300000){
      rows.push({...base,status:"IDENTITY_REVIEW_REQUIRED" as const,financials:null});continue;
    }
    try{
     const e=await readSecIssuerAnnualResearch(candidate.cik,{...shared,userAgent:options.userAgent});
     time.parse(e.observedAt);
-    const age=(Date.parse(e.observedAt.slice(0,10))-Date.parse(e.current.periodEnd))/86400000;
-    if(e.observedAt<identity.observedAt||Date.parse(e.observedAt)-Date.parse(screen.asOf)>300000||age<0||age>450){
+    if(e.observedAt<identity.observedAt||Date.parse(e.observedAt)-Date.parse(screen.asOf)>300000||!isCurrentAnnualPeriod(e.current.periodEnd,e.observedAt)){
       rows.push({...base,status:"FINANCIAL_EVIDENCE_STALE" as const,financials:null});continue;
     }
     const metrics=calculateAnnualMetrics(e.current,e.prior);
+    const supplementaryMetrics=calculateAnnualSupplementMetrics(e.current,e.prior,e.supplement.current,e.supplement.prior);
+    const capitalEfficiencyMetrics=calculateCapitalEfficiencyMetrics(e.current,e.prior,e.capitalEfficiency.current,e.capitalEfficiency.prior,e.supplement.current);
     rows.push({...base,status:classify(metrics),financials:{scope:e.scope,reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
-     observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics}});
+     observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics,supplementaryMetrics,supplementRevisionId:e.supplement.revisionId,capitalEfficiencyMetrics,capitalEfficiencyRevisionId:e.capitalEfficiency.revisionId,capitalInventory:e.capital,projectionHistory:analyzeProjectionHistory(e.projectionHistory,e.observedAt),
+      valuationReadiness:{status:"BLOCKED" as const,blockers:["CANONICAL_INSTRUMENT_AND_LISTING","APPROVED_CANONICAL_MARKET_QUOTE","REVIEWED_FCFF_ASSUMPTIONS",...(e.capital?e.capital.missingReview:["CURRENT_CAPITAL_EVIDENCE_UNAVAILABLE"])]}}});
    }catch{
     rows.push({...base,status:"FINANCIAL_EVIDENCE_UNAVAILABLE" as const,financials:null});
    }

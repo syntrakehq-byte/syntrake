@@ -6,6 +6,7 @@ import { isPortfolioObservationReady, makeImportPool } from "@/investing-core/se
 import { assertPreviewImportCatalogReady } from "@/investing-core/server/verifyPreviewImportCatalog";
 import { readOwnPortfolioImport, PortfolioImportReadBlocked } from "@/investing-core/server/readOwnPortfolioImport";
 import { observeDeclaredCash } from "@/investing-core/portfolio/declaredCashObservation";
+import { projectObservationNewsCoverage } from "@/investing-core/portfolio/observationNewsCoverage";
 import { readMarketDataForCoreConsumer } from "@/market-data-core/consumerMarketService";
 import { getDynamicMarketCore } from "@/market-data-core/dynamicMarketServer";
 import { readInvestingNewsV1 } from "@/news-core/engineNewsReader";
@@ -43,13 +44,10 @@ export async function POST(request: Request) {
         mic: null, currency: snapshot.baseCurrency, name: line.currency + "/" + snapshot.baseCurrency }));
     const batch = pairs.length ? await readMarketDataForCoreConsumer({
       interval: "1day", consumer: "INVESTING", instruments: pairs,
-    }, getDynamicMarketCore()) : null;
+    }, getDynamicMarketCore()).catch(() => null) : null;
     const cutoff = new Date().toISOString();
     const news = await readInvestingNewsV1({ asOf: cutoff, publications: { limit: 20 }, events: { limit: 20 } }).catch(() => null);
-    const facts = news?.events.news.data.map(row => z.object({
-      factEventId: z.string().min(1), factRevisionId: z.string().min(1), confirmationStatus: z.string().min(1),
-      lifecycleStatus: z.string().min(1), asKnownAt: z.string(),
-    }).parse(row));
+    const globalNews = projectObservationNewsCoverage(news, cutoff);
     const estimates = snapshot.cashBalances.map(line => ({
       currency: line.currency, ...observeDeclaredCash(line, snapshot.baseCurrency, cutoff,
         batch?.results.find(row => row.instrument.symbol === line.currency + "/" + snapshot.baseCurrency)?.data),
@@ -61,10 +59,7 @@ export async function POST(request: Request) {
       baseCurrency: snapshot.baseCurrency, cash: estimates.map(line => ({currency: line.currency, status: line.status})),
       unresolvedPositions: snapshot.positions.length, positionPricing: snapshot.positions.length ? "ISIN_MAPPING_REQUIRED" : "NO_DECLARED_LINES",
       marketRequested: pairs.length > 0, nav: null, buyingPower: null,
-      globalNews: { status: news?.status ?? "UNAVAILABLE", paginationComplete: news?.paginationComplete ?? false,
-        facts: news?.events.news.status === "UNAVAILABLE" ? null : facts ?? null,
-        publicationRevisionIds: news && news.publications.news.status !== "UNAVAILABLE"
-          ? news.publications.news.data.map(row => row.publicationRevisionId) : null },
+      globalNews,
     };
     const saved = await observationReceipt(pool, command, { cutoff, sourceSha: env.INVESTING_OBSERVATION_APPROVED_SHA, coverage });
     return reply(200, { receipt: saved.receipt, transientEstimates: saved.inserted ? estimates : null });

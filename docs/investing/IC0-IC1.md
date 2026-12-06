@@ -57,3 +57,6 @@ Operational metrics for this slice are provider calls per observation, age of ac
 - The previous receipt with unavailable FX is preserved; no historical rewrite.
 - PR #115 merged into IC1 integration branch. This evidence applies to the tested SHA, not a future production deployment. Issue #47 remains open for external signed two-user isolation. No production authorization or receipt migration is implied.
 
+
+## Observation consumer consolidation — 2026-12-06
+Indicative FX now rejects same-UTC-date candles and observations older than five minutes at the receipt cutoff, in addition to the existing four-calendar-day market date bound. Market batch failure does not suppress independent News coverage or base-currency estimates. Investing independently validates the two bounded News metadata streams, exact cutoff, consumer identity, revision uniqueness, fact lifecycle/confirmation and committed/known timestamps. Unavailable or malformed streams become null independently. Truncated or degraded streams cannot be advertised as complete coverage; receipt schema remains v1 and no prior receipt is changed. No News text, financial amount or price is persisted. Regression fixtures only; the signed Preview acceptance above remains historical until rerun against the new SHA. Global News is not proof of asset relevance or comprehensive feed coverage.

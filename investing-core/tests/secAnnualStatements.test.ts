@@ -5,7 +5,7 @@ import {parseSecIssuerCatalog} from "../../market-data-core/secIssuerCatalog";
 import {parseNasdaqDirectory} from "../../market-data-core/nasdaqResearchUniverse";
 import {researchNasdaqIssuerBatch} from "../intelligence/issuerResearch";
 import { normalizeSecAnnualStatements,readSecAnnualStatements,normalizeSecIssuerAnnualResearch,SEC_ANNUAL_POLICY } from "../../market-data-core/secAnnualStatements";
-import { analyzeAnnualFundamentals, calculateAnnualMetrics } from "../intelligence/fundamentalAnalysis";
+import { analyzeAnnualFundamentals, calculateAnnualMetrics, calculateAnnualSupplementMetrics, calculateCapitalEfficiencyMetrics } from "../intelligence/fundamentalAnalysis";
 const mapping={issuerId:"11111111-1111-4111-8111-111111111111",cik:"0000320193",reportingCurrency:"USD" as const,identityEvidence:"Synthetic test mapping only"};
 const observedAt="2026-12-04T20:00:00.000Z";
 const accn="0000320193-26-000001";
@@ -106,4 +106,111 @@ test("research pipeline abstains on missing FIGI and unapproved source rights wi
  const r=await researchNasdaqIssuerBatch(sec,directory,options);
  assert.equal(calls,1);assert.equal(r.rows[0].status,"IDENTITY_REVIEW_REQUIRED");
  assert.equal(r.rows[0].financials,null);assert.equal(r.rows[0].instrumentEligibility,"UNAVAILABLE");
+});
+
+test("issuer research refuses out-of-window identity observations before requesting SEC financial facts",async()=>{
+ const sec=parseSecIssuerCatalog(JSON.stringify({fields:["cik","name","ticker","exchange"],data:[[320193,"Apple Inc.","AAPL","Nasdaq"]]}),observedAt);
+ const directory=parseNasdaqDirectory(["Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares","AAPL|Apple Inc. - Common Stock|Q|N|N|40|N|N","File Creation Time: 1204202614:30|||||||"].join("\n"),observedAt);
+ let calls=0;
+ const result=await researchNasdaqIssuerBatch(sec,directory,{asOf:observedAt,tickers:["AAPL"],approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,"openfigi-public-symbology-v1"],userAgent:"SYNTRAKE Test security@syntrake.com",clock:()=>new Date(Date.parse(observedAt)+300001),transport:async(url)=>{
+  calls++;assert.equal(url,"https://api.openfigi.com/v3/mapping");return Response.json([{data:[{figi:"BBG000B9XRY4",shareClassFIGI:"BBG001S5N8V8",compositeFIGI:"BBG000B9XRY4",ticker:"AAPL",name:"Apple Inc.",exchCode:"US",marketSector:"Equity",securityType2:"Common Stock"}]}]);
+ }});
+ assert.equal(calls,1);assert.equal(result.rows[0].status,"IDENTITY_REVIEW_REQUIRED");assert.equal(result.rows[0].financials,null);
+});
+
+test("supplementary annual ratios use exact filed facts and average balances without rewriting existing revisions",()=>{
+ const x=company(),g=x.facts["us-gaap"];
+ const enriched={...x,facts:{"us-gaap":{...g,
+   GrossProfit:unit(fact(400,"2025-01-01")),
+   Assets:unit(fact(600,undefined),fact(400,undefined,"2024-12-31")),
+   StockholdersEquity:unit(fact(300,undefined),fact(200,undefined,"2024-12-31")),
+   ProfitLoss:unit(fact(-40,"2025-01-01")),
+ }}};
+ const e=normalizeSecIssuerAnnualResearch(enriched,filings,mapping.cik,observedAt);
+ const original=normalizeSecIssuerAnnualResearch(x,filings,mapping.cik,observedAt);
+ assert.deepEqual(e.revisionIds,original.revisionIds);assert.notEqual(e.supplement.revisionId,original.supplement.revisionId);
+ const canonical=normalizeSecAnnualStatements(enriched,filings,mapping,observedAt);
+ assert.deepEqual(canonical.supplement,e.supplement);
+ const m=calculateAnnualSupplementMetrics(e.current,e.prior,e.supplement.current,e.supplement.prior);
+ assert.deepEqual(Object.fromEntries(Object.entries(m).map(([k,v])=>[k,v.value])),{
+  grossMargin:"0.400000",returnOnParentEquity:"-0.200000",returnOnAssets:"-0.080000",assetTurnover:"2.000000",parentEquityToAssets:"0.500000"});
+ const negative={...e.supplement.current,parentEquity:"-10"};
+ assert.equal(calculateAnnualSupplementMetrics(e.current,e.prior,negative,e.supplement.prior).returnOnParentEquity.reason,"NONPOSITIVE_DENOMINATOR");
+ const missing=calculateAnnualSupplementMetrics(original.current,original.prior,original.supplement.current,original.supplement.prior);
+ assert.ok(Object.values(missing).every(v=>v.value===null));
+ assert.equal(calculateAnnualSupplementMetrics(e.current,null,e.supplement.current,null).returnOnAssets.reason,"NO_COMPARABLE_PERIOD");
+ assert.equal(calculateAnnualSupplementMetrics(e.current,e.prior,{...e.supplement.current,periodEnd:"2024-12-31"},e.supplement.prior).grossMargin.value,null);
+ const conflict={...enriched,facts:{"us-gaap":{...enriched.facts["us-gaap"],GrossProfit:unit(fact(400,"2025-01-01"),fact(401,"2025-01-01"))}}};
+ const bad=normalizeSecIssuerAnnualResearch(conflict,filings,mapping.cik,observedAt);
+ assert.equal(bad.supplement.current.grossProfit,null);
+});
+
+test("capital efficiency extracts exact units and periods, preserves prior hashes, and avoids false EBITDA or dilution",()=>{
+ const x=company(),g=x.facts["us-gaap"];
+ const enriched={...x,facts:{"us-gaap":{...g,Assets:unit(fact(600,undefined)),Liabilities:unit(fact(360,undefined)),
+   DepreciationDepletionAndAmortization:unit(fact(30,"2025-01-01")),
+   WeightedAverageNumberOfDilutedSharesOutstanding:{units:{shares:[fact(100,"2025-01-01"),fact(125,"2024-01-01","2024-12-31")],USD:[fact(999,"2025-01-01")]}}
+ }}};
+ const e=normalizeSecIssuerAnnualResearch(enriched,filings,mapping.cik,observedAt);
+ const m=calculateCapitalEfficiencyMetrics(e.current,e.prior,e.capitalEfficiency.current,e.capitalEfficiency.prior,e.supplement.current);
+ assert.deepEqual(Object.fromEntries(Object.entries(m).map(([k,v])=>[k,v.value])),{
+  reportedDepreciationAndAmortization:"30.000000",operatingIncomePlusReportedDA:"230.000000",weightedAverageDilutedShares:"100.000000",weightedAverageDilutedShareGrowth:"-0.200000",liabilitiesToAssets:"0.600000"});
+ const withoutDA={...enriched,facts:{"us-gaap":{...enriched.facts["us-gaap"],DepreciationDepletionAndAmortization:unit(fact(30,"2025-01-01"),fact(31,"2025-01-01"))}}};
+ const bad=normalizeSecIssuerAnnualResearch(withoutDA,filings,mapping.cik,observedAt);
+ assert.deepEqual(bad.revisionIds,e.revisionIds);assert.equal(bad.supplement.revisionId,e.supplement.revisionId);assert.notEqual(bad.capitalEfficiency.revisionId,e.capitalEfficiency.revisionId);
+ assert.equal(calculateCapitalEfficiencyMetrics(bad.current,bad.prior,bad.capitalEfficiency.current,bad.capitalEfficiency.prior,bad.supplement.current).operatingIncomePlusReportedDA.value,null);
+ assert.equal(calculateCapitalEfficiencyMetrics(e.current,e.prior,{...e.capitalEfficiency.current,weightedAverageDilutedShares:"0"},e.capitalEfficiency.prior,e.supplement.current).weightedAverageDilutedShareGrowth.value,null);
+});
+
+test("issuer research shares the recent capital extraction without a fabricated canonical identity",()=>{
+ const x=company(),g=x.facts["us-gaap"],latest="0000320193-26-000002";
+ const recent={accessionNumber:[latest,accn],reportDate:["2026-09-30","2025-12-31"],filingDate:["2026-11-01","2026-02-01"],acceptanceDateTime:["2026-11-01T10:00:00.000Z","2026-02-01T10:00:00.000Z"],form:["10-Q","10-K"]};
+ const q={val:350,end:"2026-09-30",accn:latest,form:"10-Q",filed:"2026-11-01"};
+ const facts={...x,facts:{"us-gaap":{...g,CashAndCashEquivalentsAtCarryingValue:unit(fact(300,undefined),q)}}};
+ const submissions={...filings,filings:{recent}};
+ const r=normalizeSecIssuerAnnualResearch(facts,submissions,mapping.cik,observedAt),canonical=normalizeSecAnnualStatements(facts,submissions,mapping,observedAt);
+ assert.ok(r.capital&&canonical.capital);assert.equal(r.capital.accession,latest);assert.equal(r.capital.revisionId,canonical.capital.revisionId);
+ assert.deepEqual(r.capital.facts,canonical.capital.facts);assert.equal("issuerId" in r.capital,false);assert.equal(r.capital.bridgeAuthority,"NONE");
+ assert.equal(r.capital.facts.find(f=>f.tag==="CashAndCashEquivalentsAtCarryingValue")?.value,"350");
+ assert.equal(r.capital.facts.find(f=>f.tag==="PreferredStockValue")?.value,null);
+ assert.equal(normalizeSecIssuerAnnualResearch(company(),filings,mapping.cik,observedAt).capital,null);
+});
+
+
+test("three-period same-filing projection drivers preserve dates, nulls and base revisions",async()=>{
+ const {analyzeProjectionHistory}=await import("../intelligence/projectionHistory");
+ const x=company(),g=x.facts["us-gaap"];
+ const enriched={...x,facts:{"us-gaap":{...g,
+ RevenueFromContractWithCustomerExcludingAssessedTax:unit(fact(1000,"2025-01-01"),fact(800,"2024-01-01","2024-12-31"),fact(640,"2023-01-01","2023-12-31"),fact(1,"2023-01-01","2023-12-31","0000320193-25-000001")),
+ IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest:unit(fact(200,"2025-01-01")),
+ IncomeTaxExpenseBenefit:unit(fact(40,"2025-01-01")),
+ DepreciationDepletionAndAmortization:unit(fact(50,"2025-01-01"))}}};
+ const e=normalizeSecAnnualStatements(enriched,filings,mapping,observedAt),old=normalizeSecAnnualStatements(x,filings,mapping,observedAt);
+ assert.equal(e.current.revisionId,old.current.revisionId);assert.equal(e.prior?.revisionId,old.prior?.revisionId);
+ const h=analyzeProjectionHistory(e.projectionHistory,observedAt);assert.equal(h.status,"RESEARCH_ONLY");if(h.status!=="RESEARCH_ONLY")return;
+ assert.equal(h.periods.length,3);assert.equal(h.periods[0].revenueGrowthBps,2500);assert.equal(h.periods[1].revenueGrowthBps,2500);assert.equal(h.periods[2].revenueGrowthBps,null);
+ assert.equal(h.periods[0].reportedEffectiveTaxBps,2000);assert.equal(h.periods[0].reportedDaToRevenueBps,500);assert.equal(h.periods[0].capexToRevenueBps,1000);
+ assert.equal(h.periods[1].reportedEffectiveTaxBps,null);assert.equal(h.forecastAssumptions,null);
+ assert.equal(analyzeProjectionHistory(e.projectionHistory,"2026-12-03T20:00:00.000Z").status,"UNAVAILABLE");
+ assert.equal(analyzeProjectionHistory({...e.projectionHistory,periods:[e.projectionHistory.periods[0],e.projectionHistory.periods[2]]},observedAt).status,"UNAVAILABLE");
+});
+
+
+test("note depreciation and intangible amortization stay separate, and conditional DCF never certifies equity",async()=>{
+ const {evaluateHistoricalDcfSensitivity}=await import("../intelligence/historicalDcfSensitivity");
+ const {analyzeProjectionHistory}=await import("../intelligence/projectionHistory");
+ const periods=[["2025-01-01","2025-12-31",1000],["2024-01-01","2024-12-31",900],["2023-01-01","2023-12-31",800]] as const;
+ const series=(fn:(r:number)=>number)=>unit(...periods.map(([start,end,r])=>fact(fn(r),start,end)));
+ const x=company(),g=x.facts["us-gaap"];
+ const e=normalizeSecAnnualStatements({...x,facts:{"us-gaap":{...g,
+ RevenueFromContractWithCustomerExcludingAssessedTax:series(r=>r),OperatingIncomeLoss:series(r=>r/5),
+ IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest:series(r=>r/5),IncomeTaxExpenseBenefit:series(r=>r/25),
+ Depreciation:series(r=>r/20),AmortizationOfIntangibleAssets:series(r=>r/100),PaymentsToAcquirePropertyPlantAndEquipment:series(r=>r/10),
+ NetCashProvidedByUsedInOperatingActivities:series(r=>r/4)}}},filings,mapping,observedAt);
+ const h=analyzeProjectionHistory(e.projectionHistory,observedAt);assert.equal(h.status,"RESEARCH_ONLY");if(h.status!=="RESEARCH_ONLY")return;
+ assert.equal(h.periods[0].reportedDaToRevenueBps,null);assert.equal(h.periods[0].noteDepreciationToRevenueBps,500);assert.equal(h.periods[0].noteIntangibleAmortizationToRevenueBps,100);
+ const r=evaluateHistoricalDcfSensitivity(e.current,e.projectionHistory,observedAt);assert.equal(r.status,"CONDITIONAL_RESEARCH_ONLY");if(r.status!=="CONDITIONAL_RESEARCH_ONLY")return;
+ assert.equal(r.valuationReady,false);assert.equal(r.valuePerShare,null);assert.equal(r.marginOfSafety,null);assert.equal(r.cases[1].discountRateBps,1000);assert.equal(r.cases[1].daBps,600);
+ assert.equal(evaluateHistoricalDcfSensitivity(e.current,{...e.projectionHistory,periods:e.projectionHistory.periods.map(p=>({...p,noteIntangibleAmortization:null}))},observedAt).status,"UNAVAILABLE");
+ assert.equal(evaluateHistoricalDcfSensitivity(e.current,{...e.projectionHistory,accession:"0000320193-26-000999"},observedAt).status,"UNAVAILABLE");
 });
