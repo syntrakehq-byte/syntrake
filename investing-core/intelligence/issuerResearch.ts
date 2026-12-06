@@ -3,7 +3,7 @@ import {screenNasdaqResearchUniverse,type NasdaqDirectory} from "../../market-da
 import {readOpenFigiEvidence} from "../../market-data-core/openFigiEvidence";
 import type {SecIssuerSnapshot} from "../../market-data-core/secIssuerCatalog";
 import {readSecIssuerAnnualResearch,SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
-import {calculateAnnualMetrics} from "./fundamentalAnalysis";
+import {calculateAnnualMetrics,isCurrentAnnualPeriod} from "./fundamentalAnalysis";
 
 const time=z.iso.datetime({precision:3});
 const token=z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/);
@@ -40,14 +40,14 @@ export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:
    const candidate=batch[i],identity=figi[i];
    const base={ticker:candidate.ticker,cik:candidate.cik,mic:candidate.mic,authority:"NONE" as const,
     instrumentEligibility:"UNAVAILABLE" as const,quote:null,valuation:null,identityEvidence:identity};
-   if(identity.reason!=="SUPPORTING_MATCH"||identity.issuerCik!==candidate.cik||!identity.figi){
+   if(identity.reason!=="SUPPORTING_MATCH"||identity.issuerCik!==candidate.cik||!identity.figi||
+      Date.parse(identity.observedAt)<Date.parse(screen.asOf)||Date.parse(identity.observedAt)-Date.parse(screen.asOf)>300000){
      rows.push({...base,status:"IDENTITY_REVIEW_REQUIRED" as const,financials:null});continue;
    }
    try{
     const e=await readSecIssuerAnnualResearch(candidate.cik,{...shared,userAgent:options.userAgent});
     time.parse(e.observedAt);
-    const age=(Date.parse(e.observedAt.slice(0,10))-Date.parse(e.current.periodEnd))/86400000;
-    if(e.observedAt<identity.observedAt||Date.parse(e.observedAt)-Date.parse(screen.asOf)>300000||age<0||age>450){
+    if(e.observedAt<identity.observedAt||Date.parse(e.observedAt)-Date.parse(screen.asOf)>300000||!isCurrentAnnualPeriod(e.current.periodEnd,e.observedAt)){
       rows.push({...base,status:"FINANCIAL_EVIDENCE_STALE" as const,financials:null});continue;
     }
     const metrics=calculateAnnualMetrics(e.current,e.prior);

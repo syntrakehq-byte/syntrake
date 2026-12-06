@@ -9,6 +9,15 @@ type Metric = Readonly<{value:string; reason:null} | {value:null; reason:Reason}
 const names = ["operatingMargin","netMargin","freeCashFlow","freeCashFlowMargin","currentRatio","netDebt","revenueGrowth"] as const;
 type MetricName = typeof names[number];
 const SCALE = 1000000n;
+
+/** Existing IC5 research freshness bound, shared with canonical current annual evidence.
+ * Evaluate at the decision cutoff (not today when replaying a historical decision).
+ * Prior comparable annual statements are intentionally exempt. */
+export const MAX_CURRENT_ANNUAL_AGE_DAYS = 450;
+export function isCurrentAnnualPeriod(periodEnd:string,asOf:string):boolean {
+  const age=(Date.parse(asOf.slice(0,10))-Date.parse(periodEnd))/86400000;
+  return Number.isFinite(age)&&age>=0&&age<=MAX_CURRENT_ANNUAL_AGE_DAYS;
+}
 function amount(s: string | null): bigint | null {
   if (s === null) return null;
   const [whole,fraction=""] = s.replace(/^-/,"").split(".");
@@ -57,11 +66,11 @@ export function analyzeAnnualFundamentals(currentRaw:unknown,priorRaw:unknown,co
     approvedRightsPolicyId:z.string().min(1).max(256)}).strict().safeParse(context);
   if(!valid.success||Date.parse(context.asOf)>Date.parse(context.observedAt)) throw new Error("FUNDAMENTAL_CONTEXT_INVALID");
   const current=accept(currentRaw,context);
-  if(!current) return {status:"UNAVAILABLE" as const,issuerId:context.issuerId,asOf:context.asOf,
+  if(!current||!isCurrentAnnualPeriod(current.value.periodEnd,context.asOf)) return {status:"UNAVAILABLE" as const,issuerId:context.issuerId,asOf:context.asOf,
     reportingCurrency:null,periodEnd:null,revisionIds:[] as string[],
     metrics:Object.fromEntries(names.map(name=>[name,missing("EVIDENCE_UNAVAILABLE")])) as Record<MetricName,Metric>};
   const s=current.value, prior=accept(priorRaw,context);
-  const p=prior&&comparable(s,prior.value)?prior:null;
+  const p=prior&&prior.revisionId!==current.revisionId&&comparable(s,prior.value)?prior:null;
   const metrics=calculateAnnualMetrics(s,p?.value??null);
   const n=Object.values(metrics).filter(x=>x.value!==null).length;
   return {status:n===0?"UNAVAILABLE" as const:n===names.length?"AVAILABLE" as const:"PARTIAL" as const,

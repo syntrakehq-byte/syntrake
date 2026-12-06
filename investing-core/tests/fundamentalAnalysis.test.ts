@@ -56,3 +56,16 @@ test("large decimals use integer arithmetic; explicit zero capex remains valid",
   assert.equal(r.metrics.operatingMargin.value,"0.333333");
   assert.equal(r.metrics.freeCashFlow.value,"300.000000");
 });
+
+test("current annual evidence expires after 450 calendar days; prior comparison remains usable",()=>{
+  const at=(days:number)=>new Date(Date.parse(statement.periodEnd)+days*86400000).toISOString();
+  const at450=at(450),at451=at(451);
+  const good=analyzeAnnualFundamentals(envelope(),previous,{...ctx,asOf:at450,observedAt:at450});
+  assert.equal(good.status,"AVAILABLE");assert.equal(good.metrics.revenueGrowth.value,"0.250000");
+  const stale=analyzeAnnualFundamentals(envelope(),previous,{...ctx,asOf:at451,observedAt:at451});
+  assert.equal(stale.status,"UNAVAILABLE");assert.ok(Object.values(stale.metrics).every(m=>m.value===null));
+});
+test("does not compute comparative growth from a reused revision identifier",()=>{
+  const r=analyzeAnnualFundamentals(envelope(),{...previous,revisionId:"current"},ctx);
+  assert.equal(r.metrics.revenueGrowth.reason,"NO_COMPARABLE_PERIOD");assert.deepEqual(r.revisionIds,["current"]);
+});

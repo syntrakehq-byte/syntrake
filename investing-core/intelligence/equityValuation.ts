@@ -62,7 +62,8 @@ export function evaluateCommonEquity(input:{
   const ctx=contextSchema.parse(input.context);
   if(Date.parse(ctx.asOf)>Date.parse(ctx.observedAt))throw Error("EQUITY_CONTEXT_INVALID");
   const dcf=evaluateEnterpriseDcf(input.annualEvidence,input.dcfRequest);
-  if(dcf.status!=="AVAILABLE"||dcf.asOf!==ctx.asOf)return unavailable("DCF_UNAVAILABLE");
+  // One observation clock governs all evidence retention checks, including the nested DCF.
+  if(dcf.status!=="AVAILABLE"||dcf.asOf!==ctx.asOf||dcf.observedAt!==ctx.observedAt)return unavailable("DCF_UNAVAILABLE");
   let identity:ReturnType<typeof canonicalIdentity>;
   try{identity=canonicalIdentity(input.registry);}catch{return unavailable("IDENTITY_UNRESOLVED");}
   if(identity.kind!=="EQUITY"||input.registry.instrument.issuerId!==dcf.issuerId||

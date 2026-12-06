@@ -53,3 +53,12 @@ test("does not claim per-share valuation when the conservative equity is nonposi
   const r=evaluateCommonEquity({...input,capitalEvidence:{...capital,value:{...capital.value,interestBearingDebt:"1000"}}});
   assert.deepEqual(r,{status:"UNAVAILABLE",reason:"NONPOSITIVE_EQUITY",authority:"NONE"});
 });
+
+test("nested DCF cannot use an earlier observation clock to bypass annual evidence retention",()=>{
+  const later="2026-12-04T20:02:00.000Z";
+  const expiring={...annual,rights:{...annual.rights,retentionUntil:"2026-12-04T20:01:00.000Z"}};
+  const r=evaluateCommonEquity({...input,annualEvidence:expiring,context:{...context,observedAt:later}});
+  assert.deepEqual(r,{status:"UNAVAILABLE",reason:"DCF_UNAVAILABLE",authority:"NONE"});
+  const sameClock=evaluateCommonEquity({...input,annualEvidence:expiring,context:{...context,observedAt:later},dcfRequest:{...dcfRequest,observedAt:later}});
+  assert.deepEqual(sameClock,{status:"UNAVAILABLE",reason:"DCF_UNAVAILABLE",authority:"NONE"});
+});

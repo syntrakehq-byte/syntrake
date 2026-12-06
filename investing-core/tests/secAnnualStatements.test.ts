@@ -107,3 +107,13 @@ test("research pipeline abstains on missing FIGI and unapproved source rights wi
  assert.equal(calls,1);assert.equal(r.rows[0].status,"IDENTITY_REVIEW_REQUIRED");
  assert.equal(r.rows[0].financials,null);assert.equal(r.rows[0].instrumentEligibility,"UNAVAILABLE");
 });
+
+test("issuer research refuses out-of-window identity observations before requesting SEC financial facts",async()=>{
+ const sec=parseSecIssuerCatalog(JSON.stringify({fields:["cik","name","ticker","exchange"],data:[[320193,"Apple Inc.","AAPL","Nasdaq"]]}),observedAt);
+ const directory=parseNasdaqDirectory(["Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares","AAPL|Apple Inc. - Common Stock|Q|N|N|40|N|N","File Creation Time: 1204202614:30|||||||"].join("\n"),observedAt);
+ let calls=0;
+ const result=await researchNasdaqIssuerBatch(sec,directory,{asOf:observedAt,tickers:["AAPL"],approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,"openfigi-public-symbology-v1"],userAgent:"SYNTRAKE Test security@syntrake.com",clock:()=>new Date(Date.parse(observedAt)+300001),transport:async(url)=>{
+  calls++;assert.equal(url,"https://api.openfigi.com/v3/mapping");return Response.json([{data:[{figi:"BBG000B9XRY4",shareClassFIGI:"BBG001S5N8V8",compositeFIGI:"BBG000B9XRY4",ticker:"AAPL",name:"Apple Inc.",exchCode:"US",marketSector:"Equity",securityType2:"Common Stock"}]}]);
+ }});
+ assert.equal(calls,1);assert.equal(result.rows[0].status,"IDENTITY_REVIEW_REQUIRED");assert.equal(result.rows[0].financials,null);
+});
