@@ -175,3 +175,22 @@ test("issuer research shares the recent capital extraction without a fabricated 
  assert.equal(r.capital.facts.find(f=>f.tag==="PreferredStockValue")?.value,null);
  assert.equal(normalizeSecIssuerAnnualResearch(company(),filings,mapping.cik,observedAt).capital,null);
 });
+
+
+test("three-period same-filing projection drivers preserve dates, nulls and base revisions",async()=>{
+ const {analyzeProjectionHistory}=await import("../intelligence/projectionHistory");
+ const x=company(),g=x.facts["us-gaap"];
+ const enriched={...x,facts:{"us-gaap":{...g,
+ RevenueFromContractWithCustomerExcludingAssessedTax:unit(fact(1000,"2025-01-01"),fact(800,"2024-01-01","2024-12-31"),fact(640,"2023-01-01","2023-12-31"),fact(1,"2023-01-01","2023-12-31","0000320193-25-000001")),
+ IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest:unit(fact(200,"2025-01-01")),
+ IncomeTaxExpenseBenefit:unit(fact(40,"2025-01-01")),
+ DepreciationDepletionAndAmortization:unit(fact(50,"2025-01-01"))}}};
+ const e=normalizeSecAnnualStatements(enriched,filings,mapping,observedAt),old=normalizeSecAnnualStatements(x,filings,mapping,observedAt);
+ assert.equal(e.current.revisionId,old.current.revisionId);assert.equal(e.prior?.revisionId,old.prior?.revisionId);
+ const h=analyzeProjectionHistory(e.projectionHistory,observedAt);assert.equal(h.status,"RESEARCH_ONLY");if(h.status!=="RESEARCH_ONLY")return;
+ assert.equal(h.periods.length,3);assert.equal(h.periods[0].revenueGrowthBps,2500);assert.equal(h.periods[1].revenueGrowthBps,2500);assert.equal(h.periods[2].revenueGrowthBps,null);
+ assert.equal(h.periods[0].reportedEffectiveTaxBps,2000);assert.equal(h.periods[0].reportedDaToRevenueBps,500);assert.equal(h.periods[0].capexToRevenueBps,1000);
+ assert.equal(h.periods[1].reportedEffectiveTaxBps,null);assert.equal(h.forecastAssumptions,null);
+ assert.equal(analyzeProjectionHistory(e.projectionHistory,"2026-12-03T20:00:00.000Z").status,"UNAVAILABLE");
+ assert.equal(analyzeProjectionHistory({...e.projectionHistory,periods:[e.projectionHistory.periods[0],e.projectionHistory.periods[2]]},observedAt).status,"UNAVAILABLE");
+});

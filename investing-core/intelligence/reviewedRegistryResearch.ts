@@ -1,7 +1,8 @@
 import { prepareReviewedPreviewRegistry } from "../../market-data-core/reviewedPreviewRegistry";
 import { SEC_ANNUAL_POLICY } from "../../market-data-core/secAnnualStatements";
 import { readResolvedSecFundamentals } from "./equityValuation";
-import { analyzeAnnualFundamentals } from "./fundamentalAnalysis";
+import { analyzeAnnualFundamentals,calculateAnnualSupplementMetrics,calculateCapitalEfficiencyMetrics } from "./fundamentalAnalysis";
+import {analyzeProjectionHistory} from "./projectionHistory";
 import {inspectCapitalBridge} from "./capitalBridgeReview";
 /** No authorization to produce a price or investment decision from a registry
  * review. The only network requests are the existing bounded SEC reader. */
@@ -16,8 +17,13 @@ export async function researchReviewedPreviewRegistry(raw:unknown,options:{userA
    if(r.status!=="AVAILABLE"){rows.push({status:"UNAVAILABLE" as const,ticker:id.listing.ticker,reason:r.reason,authority:"NONE" as const});continue;}
    const observedAt=r.evidence.observedAt;
    const fundamental=analyzeAnnualFundamentals(r.evidence.current,r.evidence.prior,{issuerId:id.issuerRef,asOf:observedAt,observedAt,approvedRightsPolicyId:SEC_ANNUAL_POLICY});
+   if(fundamental.status==="UNAVAILABLE"||r.evidence.current.status!=="AVAILABLE"){rows.push({status:"UNAVAILABLE" as const,ticker:id.listing.ticker,reason:"FUNDAMENTAL_EVIDENCE_UNAVAILABLE",authority:"NONE" as const});continue;}
+   const annual=r.evidence.current.value,prior=r.evidence.prior?.status==="AVAILABLE"?r.evidence.prior.value:null;
+   const supplementaryMetrics=calculateAnnualSupplementMetrics(annual,prior,r.evidence.supplement.current,r.evidence.supplement.prior);
+   const capitalEfficiencyMetrics=calculateCapitalEfficiencyMetrics(annual,prior,r.evidence.capitalEfficiency.current,r.evidence.capitalEfficiency.prior,r.evidence.supplement.current);
+   const projectionHistory=analyzeProjectionHistory(r.evidence.projectionHistory,observedAt);
    rows.push({status:"RESEARCH_ONLY" as const,ticker:id.listing.ticker,issuerId:id.issuerRef,instrumentId:id.instrumentRef,listingId:id.listingRef,
-      reviewId:p.reviewId,identityEvidenceIds:r.identityEvidenceIds,accession:r.evidence.accession,fundamental,capital:r.evidence.capital,capitalReview:inspectCapitalBridge(r.evidence.capital),
+      reviewId:p.reviewId,identityEvidenceIds:r.identityEvidenceIds,accession:r.evidence.accession,fundamental,supplementaryMetrics,capitalEfficiencyMetrics,supplementRevisionId:r.evidence.supplement.revisionId,capitalEfficiencyRevisionId:r.evidence.capitalEfficiency.revisionId,projectionHistory,capital:r.evidence.capital,capitalReview:inspectCapitalBridge(r.evidence.capital),
       valuation:null,valuationBlockers:["REVIEWED_FCFF_ASSUMPTIONS","COMPLETE_REVIEWED_EQUITY_BRIDGE","APPROVED_CANONICAL_QUOTE"],authority:"NONE" as const});
  }
  return rows;

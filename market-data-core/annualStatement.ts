@@ -38,3 +38,13 @@ export const annualCapitalEfficiencySchema=z.object({
   weightedAverageDilutedShares:nonnegative.nullable(),totalLiabilities:nonnegative.nullable(),
 }).strict();
 export type AnnualCapitalEfficiency=z.infer<typeof annualCapitalEfficiencySchema>;
+
+/** Historical inputs from the same currently observed original 10-K. These are
+ * descriptive facts, not forecasts or point-in-time historical vintages. */
+export const annualProjectionDriverSchema=z.object({
+  periodStart:z.iso.date(),periodEnd:z.iso.date(),revenue:signed.nullable(),operatingIncome:signed.nullable(),
+  pretaxIncome:signed.nullable(),incomeTaxExpense:signed.nullable(),reportedDepreciationAndAmortization:nonnegative.nullable(),
+  capexOutflow:nonnegative.nullable(),operatingCashFlow:signed.nullable(),
+  currentAssets:nonnegative.nullable(),currentLiabilities:nonnegative.nullable(),
+}).strict().refine(isAnnual,"annual period required");
+export type AnnualProjectionDriver=z.infer<typeof annualProjectionDriverSchema>;

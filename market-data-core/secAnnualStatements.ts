@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { annualFactsSchema, statementSchema, annualSupplementSchema, annualCapitalEfficiencySchema, type AnnualFacts, type AnnualStatement, type AnnualSupplement, type AnnualCapitalEfficiency } from "./annualStatement";
+import { annualFactsSchema, statementSchema, annualSupplementSchema, annualCapitalEfficiencySchema, type AnnualFacts, type AnnualStatement, type AnnualSupplement, type AnnualCapitalEfficiency, annualProjectionDriverSchema, type AnnualProjectionDriver } from "./annualStatement";
 import { validateEnvelope, type DataEnvelope } from "./contracts";
 import { collectCapitalFacts, collectIssuerCapitalFacts, type SecCapitalInventory, type SecIssuerCapitalInventory } from "./secCapitalFacts";
 
@@ -56,7 +56,8 @@ function value(gaap:Obj,tags:readonly string[],f:Filing,start:string|null,end:st
 }
 type AnnualSupplementEvidence=Readonly<{schemaVersion:"1.0";current:AnnualSupplement;prior:AnnualSupplement|null;revisionId:string;scope:"SEC_ANNUAL_SUPPLEMENT";authority:"NONE"}>;
 type CapitalEfficiencyEvidence=Readonly<{schemaVersion:"1.0";current:AnnualCapitalEfficiency;prior:AnnualCapitalEfficiency|null;revisionId:string;scope:"SEC_ANNUAL_CAPITAL_EFFICIENCY";authority:"NONE"}>;
-type Evidence=Readonly<{current:DataEnvelope<AnnualStatement>;prior:DataEnvelope<AnnualStatement>|null;accession:string;filingAcceptedAt:string;observedAt:string;capital:SecCapitalInventory|null;supplement:AnnualSupplementEvidence;capitalEfficiency:CapitalEfficiencyEvidence}>;
+type ProjectionHistory=Readonly<{scope:"SEC_CURRENT_FILING_COMPARATIVES";authority:"NONE";observedAt:string;accession:string;revisionId:string;periods:readonly AnnualProjectionDriver[]}>;
+type Evidence=Readonly<{current:DataEnvelope<AnnualStatement>;prior:DataEnvelope<AnnualStatement>|null;accession:string;filingAcceptedAt:string;observedAt:string;capital:SecCapitalInventory|null;supplement:AnnualSupplementEvidence;capitalEfficiency:CapitalEfficiencyEvidence;projectionHistory:ProjectionHistory}>;
 /** Shared extraction keyed only by official SEC issuer identity. */
 function extractAnnualFacts(companyFacts:unknown,submissions:unknown,cik:string,observedAt:string){
   if(!/^[0-9]{10}$/.test(cik)||cik==="0000000000")throw Error("SEC_CIK_INVALID");
@@ -98,7 +99,20 @@ function extractAnnualFacts(companyFacts:unknown,submissions:unknown,cik:string,
   const efficiencyCurrent=efficiency(current),efficiencyPrior=prior?efficiency(prior):null;
   const capitalEfficiency:CapitalEfficiencyEvidence={schemaVersion:"1.0",scope:"SEC_ANNUAL_CAPITAL_EFFICIENCY",authority:"NONE",current:efficiencyCurrent,prior:efficiencyPrior,
     revisionId:"sha256:"+createHash("sha256").update(JSON.stringify(["SEC_ANNUAL_CAPITAL_EFFICIENCY_V1",cik,f.accn,current,prior,supplement.revisionId,efficiencyCurrent,efficiencyPrior])).digest("hex")};
-  return {root,filing:f,current,prior,supplement,capitalEfficiency};
+  // Three comparative income/cash-flow periods when present in the same filing.
+  // Never merge another accession, fill a missing year, or backdate observation.
+  const olderEnd=prior?new Date(Date.parse(prior.periodStart)-86400000).toISOString().slice(0,10):null;
+  const olderStarts=olderEnd?starts(gaap,f,olderEnd):[];
+  const older=olderEnd&&olderStarts.length===1?make(olderStarts[0],olderEnd):null;
+  const periods=[current,prior,older].filter((s):s is AnnualFacts=>s!==null).map(s=>annualProjectionDriverSchema.parse({
+    periodStart:s.periodStart,periodEnd:s.periodEnd,revenue:s.revenue,operatingIncome:s.operatingIncome,
+    pretaxIncome:value(gaap,["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"],f,s.periodStart,s.periodEnd),
+    incomeTaxExpense:value(gaap,["IncomeTaxExpenseBenefit"],f,s.periodStart,s.periodEnd),
+    reportedDepreciationAndAmortization:value(gaap,["DepreciationDepletionAndAmortization"],f,s.periodStart,s.periodEnd,true),
+    capexOutflow:s.capexOutflow,operatingCashFlow:s.operatingCashFlow,currentAssets:s.currentAssets,currentLiabilities:s.currentLiabilities}));
+  const projectionHistory:ProjectionHistory={scope:"SEC_CURRENT_FILING_COMPARATIVES",authority:"NONE",observedAt,accession:f.accn,periods,
+    revisionId:"sha256:"+createHash("sha256").update(JSON.stringify(["SEC_PROJECTION_HISTORY_V1",cik,f.accn,periods])).digest("hex")};
+  return {root,filing:f,current,prior,supplement,capitalEfficiency,projectionHistory};
 }
 /** Caller must supply a server-reviewed issuer/CIK mapping, never a ticker guess or client-supplied identity. */
 export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:unknown,mapping:Mapping,observedAt:string):Evidence{
@@ -119,7 +133,7 @@ export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:un
   let capital:SecCapitalInventory|null=null;
   try { capital=collectCapitalFacts(root,m,filing(submissions,m.cik,observedAt,true),observedAt); } catch { /* No fallback to old capital or guessed facts. */ }
   return {current:make(extracted.current),prior:extracted.prior?make(extracted.prior):null,
-    accession:f.accn,filingAcceptedAt:f.acceptedAt,observedAt,capital,supplement:extracted.supplement,capitalEfficiency:extracted.capitalEfficiency};
+    accession:f.accn,filingAcceptedAt:f.acceptedAt,observedAt,capital,supplement:extracted.supplement,capitalEfficiency:extracted.capitalEfficiency,projectionHistory:extracted.projectionHistory};
 }
 type Transport=(url:string,init:RequestInit)=>Promise<Response>;
 async function readJson(url:string,ua:string,transport:Transport):Promise<unknown>{
@@ -141,7 +155,7 @@ export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submission
   return {scope:"SEC_ISSUER_RESEARCH" as const,authority:"NONE" as const,cik,observedAt,capital,
     accession:e.filing.accn,filingAcceptedAt:e.filing.acceptedAt,
     sourceUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(cik))+"/"+e.filing.accn.replaceAll("-","")+"/"+e.filing.accn+"-index.htm",
-    rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,supplement:e.supplement,capitalEfficiency:e.capitalEfficiency,
+    rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,supplement:e.supplement,capitalEfficiency:e.capitalEfficiency,projectionHistory:e.projectionHistory,
     revisionIds:e.prior?[revision(e.current),revision(e.prior)]:[revision(e.current)]};
 }
 type ReadOptions={userAgent:string;transport?:Transport;clock?:()=>Date};
