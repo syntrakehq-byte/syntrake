@@ -8,6 +8,8 @@ on:
       - "market-data-core/reviewedPreviewRegistry.ts"
       - "market-data-core/readReviewedPreviewRegistry.ts"
       - "investing-core/tests/reviewedDcfAssumptions.test.ts"
+      - "investing-core/tests/reviewedRegistryDirectReader.test.ts"
+      - "scripts/reviewed-registry-direct-preview-smoke.ts"
       - "investing-core/tests/reviewedRegistryResearch.test.ts"
       - "scripts/reviewed-registry-research-smoke.ts"
       - "docs/investing/evidence/preview-registry-readback-20261206.json"
@@ -31,5 +33,5 @@ jobs:
       - run: npm ci
       - run: npx tsx --test investing-core/tests/secAnnualStatements.test.ts investing-core/tests/fundamentalAnalysis.test.ts investing-core/tests/equityValuation.test.ts investing-core/tests/discountedCashFlow.test.ts
       - run: npx tsx scripts/issuer-research-smoke.ts
-      - run: npx tsx --test investing-core/tests/reviewedRegistryResearch.test.ts investing-core/tests/reviewedDcfAssumptions.test.ts
+      - run: npx tsx --test investing-core/tests/reviewedRegistryResearch.test.ts investing-core/tests/reviewedDcfAssumptions.test.ts investing-core/tests/reviewedRegistryDirectReader.test.ts
       - run: npx tsx scripts/reviewed-registry-research-smoke.ts
