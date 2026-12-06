@@ -24,6 +24,8 @@ export function analyzeProjectionHistory(raw:unknown,asOf:string){
      operatingMarginBps:ratio(atoms(p.operatingIncome),revenue),
      reportedEffectiveTaxBps:ratio(atoms(p.incomeTaxExpense),atoms(p.pretaxIncome)),
      reportedDaToRevenueBps:ratio(atoms(p.reportedDepreciationAndAmortization),revenue),
+     noteDepreciationToRevenueBps:ratio(atoms(p.noteDepreciation),revenue),
+     noteIntangibleAmortizationToRevenueBps:ratio(atoms(p.noteIntangibleAmortization),revenue),
      capexToRevenueBps:ratio(atoms(p.capexOutflow),revenue),
      operatingCashFlowMarginBps:ratio(atoms(p.operatingCashFlow),revenue),
      netCurrentAssetsToRevenueBps:ratio(wc(p),revenue)};

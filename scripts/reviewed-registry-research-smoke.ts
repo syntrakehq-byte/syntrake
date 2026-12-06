@@ -14,6 +14,9 @@ async function main(){
   if(r.status!=="RESEARCH_ONLY")throw Error("PREVIEW_REGISTRY_RESEARCH_UNAVAILABLE");
   assert.ok(r.fundamental.metrics.freeCashFlow.value!==null);assert.ok(r.capital);assert.equal(r.valuation,null);
   assert.ok(r.supplementaryMetrics.grossMargin.value!==null);assert.equal(r.projectionHistory.status,"RESEARCH_ONLY");
+  console.log("CANONICAL_CONDITIONAL_DCF_LIVE",JSON.stringify({ticker:r.ticker,conditionalDcf:r.conditionalDcf}));
+  assert.equal(r.conditionalDcf.authority,"NONE");
+  if(r.conditionalDcf.status==="CONDITIONAL_RESEARCH_ONLY"){assert.equal(r.conditionalDcf.valuationReady,false);assert.equal(r.conditionalDcf.valuePerShare,null);}
   console.log("CANONICAL_PROJECTION_HISTORY_LIVE_PASS",JSON.stringify({ticker:r.ticker,history:r.projectionHistory,metrics:{...r.supplementaryMetrics,...r.capitalEfficiencyMetrics}}));
   console.log("PREVIEW_REGISTRY_SEC_LIVE_PASS",{ticker:r.ticker,issuerId:r.issuerId,instrumentId:r.instrumentId,listingId:r.listingId,accession:r.accession,identityEvidenceIds:r.identityEvidenceIds,valuation:r.valuation,blockers:r.valuationBlockers});
  }

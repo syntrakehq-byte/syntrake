@@ -194,3 +194,23 @@ test("three-period same-filing projection drivers preserve dates, nulls and base
  assert.equal(analyzeProjectionHistory(e.projectionHistory,"2026-12-03T20:00:00.000Z").status,"UNAVAILABLE");
  assert.equal(analyzeProjectionHistory({...e.projectionHistory,periods:[e.projectionHistory.periods[0],e.projectionHistory.periods[2]]},observedAt).status,"UNAVAILABLE");
 });
+
+
+test("note depreciation and intangible amortization stay separate, and conditional DCF never certifies equity",async()=>{
+ const {evaluateHistoricalDcfSensitivity}=await import("../intelligence/historicalDcfSensitivity");
+ const {analyzeProjectionHistory}=await import("../intelligence/projectionHistory");
+ const periods=[["2025-01-01","2025-12-31",1000],["2024-01-01","2024-12-31",900],["2023-01-01","2023-12-31",800]] as const;
+ const series=(fn:(r:number)=>number)=>unit(...periods.map(([start,end,r])=>fact(fn(r),start,end)));
+ const x=company(),g=x.facts["us-gaap"];
+ const e=normalizeSecAnnualStatements({...x,facts:{"us-gaap":{...g,
+ RevenueFromContractWithCustomerExcludingAssessedTax:series(r=>r),OperatingIncomeLoss:series(r=>r/5),
+ IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest:series(r=>r/5),IncomeTaxExpenseBenefit:series(r=>r/25),
+ Depreciation:series(r=>r/20),AmortizationOfIntangibleAssets:series(r=>r/100),PaymentsToAcquirePropertyPlantAndEquipment:series(r=>r/10),
+ NetCashProvidedByUsedInOperatingActivities:series(r=>r/4)}}},filings,mapping,observedAt);
+ const h=analyzeProjectionHistory(e.projectionHistory,observedAt);assert.equal(h.status,"RESEARCH_ONLY");if(h.status!=="RESEARCH_ONLY")return;
+ assert.equal(h.periods[0].reportedDaToRevenueBps,null);assert.equal(h.periods[0].noteDepreciationToRevenueBps,500);assert.equal(h.periods[0].noteIntangibleAmortizationToRevenueBps,100);
+ const r=evaluateHistoricalDcfSensitivity(e.current,e.projectionHistory,observedAt);assert.equal(r.status,"CONDITIONAL_RESEARCH_ONLY");if(r.status!=="CONDITIONAL_RESEARCH_ONLY")return;
+ assert.equal(r.valuationReady,false);assert.equal(r.valuePerShare,null);assert.equal(r.marginOfSafety,null);assert.equal(r.cases[1].discountRateBps,1000);assert.equal(r.cases[1].daBps,600);
+ assert.equal(evaluateHistoricalDcfSensitivity(e.current,{...e.projectionHistory,periods:e.projectionHistory.periods.map(p=>({...p,noteIntangibleAmortization:null}))},observedAt).status,"UNAVAILABLE");
+ assert.equal(evaluateHistoricalDcfSensitivity(e.current,{...e.projectionHistory,accession:"0000320193-26-000999"},observedAt).status,"UNAVAILABLE");
+});

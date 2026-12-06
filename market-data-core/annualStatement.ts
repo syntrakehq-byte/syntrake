@@ -44,6 +44,7 @@ export type AnnualCapitalEfficiency=z.infer<typeof annualCapitalEfficiencySchema
 export const annualProjectionDriverSchema=z.object({
   periodStart:z.iso.date(),periodEnd:z.iso.date(),revenue:signed.nullable(),operatingIncome:signed.nullable(),
   pretaxIncome:signed.nullable(),incomeTaxExpense:signed.nullable(),reportedDepreciationAndAmortization:nonnegative.nullable(),
+  noteDepreciation:nonnegative.nullable(),noteIntangibleAmortization:nonnegative.nullable(),
   capexOutflow:nonnegative.nullable(),operatingCashFlow:signed.nullable(),
   currentAssets:nonnegative.nullable(),currentLiabilities:nonnegative.nullable(),
 }).strict().refine(isAnnual,"annual period required");

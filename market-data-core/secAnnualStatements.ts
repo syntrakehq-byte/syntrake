@@ -109,9 +109,11 @@ function extractAnnualFacts(companyFacts:unknown,submissions:unknown,cik:string,
     pretaxIncome:value(gaap,["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"],f,s.periodStart,s.periodEnd),
     incomeTaxExpense:value(gaap,["IncomeTaxExpenseBenefit"],f,s.periodStart,s.periodEnd),
     reportedDepreciationAndAmortization:value(gaap,["DepreciationDepletionAndAmortization"],f,s.periodStart,s.periodEnd,true),
+    noteDepreciation:value(gaap,["Depreciation"],f,s.periodStart,s.periodEnd,true),
+    noteIntangibleAmortization:value(gaap,["AmortizationOfIntangibleAssets"],f,s.periodStart,s.periodEnd,true),
     capexOutflow:s.capexOutflow,operatingCashFlow:s.operatingCashFlow,currentAssets:s.currentAssets,currentLiabilities:s.currentLiabilities}));
   const projectionHistory:ProjectionHistory={scope:"SEC_CURRENT_FILING_COMPARATIVES",authority:"NONE",observedAt,accession:f.accn,periods,
-    revisionId:"sha256:"+createHash("sha256").update(JSON.stringify(["SEC_PROJECTION_HISTORY_V1",cik,f.accn,periods])).digest("hex")};
+    revisionId:"sha256:"+createHash("sha256").update(JSON.stringify(["SEC_PROJECTION_HISTORY_V2",cik,f.accn,periods])).digest("hex")};
   return {root,filing:f,current,prior,supplement,capitalEfficiency,projectionHistory};
 }
 /** Caller must supply a server-reviewed issuer/CIK mapping, never a ticker guess or client-supplied identity. */
