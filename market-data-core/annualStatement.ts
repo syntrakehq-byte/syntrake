@@ -31,3 +31,10 @@ export const annualSupplementSchema = z.object({
   parentEquity:signed.nullable(),consolidatedNetIncome:signed.nullable(),
 }).strict();
 export type AnnualSupplement = z.infer<typeof annualSupplementSchema>;
+
+/** Extended fact set kept separate from the original annual and supplement revisions. */
+export const annualCapitalEfficiencySchema=z.object({
+  periodEnd:z.iso.date(),reportedDepreciationAndAmortization:nonnegative.nullable(),
+  weightedAverageDilutedShares:nonnegative.nullable(),totalLiabilities:nonnegative.nullable(),
+}).strict();
+export type AnnualCapitalEfficiency=z.infer<typeof annualCapitalEfficiencySchema>;

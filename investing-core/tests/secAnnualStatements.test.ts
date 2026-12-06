@@ -5,7 +5,7 @@ import {parseSecIssuerCatalog} from "../../market-data-core/secIssuerCatalog";
 import {parseNasdaqDirectory} from "../../market-data-core/nasdaqResearchUniverse";
 import {researchNasdaqIssuerBatch} from "../intelligence/issuerResearch";
 import { normalizeSecAnnualStatements,readSecAnnualStatements,normalizeSecIssuerAnnualResearch,SEC_ANNUAL_POLICY } from "../../market-data-core/secAnnualStatements";
-import { analyzeAnnualFundamentals, calculateAnnualMetrics, calculateAnnualSupplementMetrics } from "../intelligence/fundamentalAnalysis";
+import { analyzeAnnualFundamentals, calculateAnnualMetrics, calculateAnnualSupplementMetrics, calculateCapitalEfficiencyMetrics } from "../intelligence/fundamentalAnalysis";
 const mapping={issuerId:"11111111-1111-4111-8111-111111111111",cik:"0000320193",reportingCurrency:"USD" as const,identityEvidence:"Synthetic test mapping only"};
 const observedAt="2026-12-04T20:00:00.000Z";
 const accn="0000320193-26-000001";
@@ -143,4 +143,21 @@ test("supplementary annual ratios use exact filed facts and average balances wit
  const conflict={...enriched,facts:{"us-gaap":{...enriched.facts["us-gaap"],GrossProfit:unit(fact(400,"2025-01-01"),fact(401,"2025-01-01"))}}};
  const bad=normalizeSecIssuerAnnualResearch(conflict,filings,mapping.cik,observedAt);
  assert.equal(bad.supplement.current.grossProfit,null);
+});
+
+test("capital efficiency extracts exact units and periods, preserves prior hashes, and avoids false EBITDA or dilution",()=>{
+ const x=company(),g=x.facts["us-gaap"];
+ const enriched={...x,facts:{"us-gaap":{...g,Assets:unit(fact(600,undefined)),Liabilities:unit(fact(360,undefined)),
+   DepreciationDepletionAndAmortization:unit(fact(30,"2025-01-01")),
+   WeightedAverageNumberOfDilutedSharesOutstanding:{units:{shares:[fact(100,"2025-01-01"),fact(125,"2024-01-01","2024-12-31")],USD:[fact(999,"2025-01-01")]}}
+ }}};
+ const e=normalizeSecIssuerAnnualResearch(enriched,filings,mapping.cik,observedAt);
+ const m=calculateCapitalEfficiencyMetrics(e.current,e.prior,e.capitalEfficiency.current,e.capitalEfficiency.prior,e.supplement.current);
+ assert.deepEqual(Object.fromEntries(Object.entries(m).map(([k,v])=>[k,v.value])),{
+  reportedDepreciationAndAmortization:"30.000000",operatingIncomePlusReportedDA:"230.000000",weightedAverageDilutedShares:"100.000000",weightedAverageDilutedShareGrowth:"-0.200000",liabilitiesToAssets:"0.600000"});
+ const withoutDA={...enriched,facts:{"us-gaap":{...enriched.facts["us-gaap"],DepreciationDepletionAndAmortization:unit(fact(30,"2025-01-01"),fact(31,"2025-01-01"))}}};
+ const bad=normalizeSecIssuerAnnualResearch(withoutDA,filings,mapping.cik,observedAt);
+ assert.deepEqual(bad.revisionIds,e.revisionIds);assert.equal(bad.supplement.revisionId,e.supplement.revisionId);assert.notEqual(bad.capitalEfficiency.revisionId,e.capitalEfficiency.revisionId);
+ assert.equal(calculateCapitalEfficiencyMetrics(bad.current,bad.prior,bad.capitalEfficiency.current,bad.capitalEfficiency.prior,bad.supplement.current).operatingIncomePlusReportedDA.value,null);
+ assert.equal(calculateCapitalEfficiencyMetrics(e.current,e.prior,{...e.capitalEfficiency.current,weightedAverageDilutedShares:"0"},e.capitalEfficiency.prior,e.supplement.current).weightedAverageDilutedShareGrowth.value,null);
 });

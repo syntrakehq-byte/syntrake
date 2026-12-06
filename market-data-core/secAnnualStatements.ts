@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { annualFactsSchema, statementSchema, annualSupplementSchema, type AnnualFacts, type AnnualStatement, type AnnualSupplement } from "./annualStatement";
+import { annualFactsSchema, statementSchema, annualSupplementSchema, annualCapitalEfficiencySchema, type AnnualFacts, type AnnualStatement, type AnnualSupplement, type AnnualCapitalEfficiency } from "./annualStatement";
 import { validateEnvelope, type DataEnvelope } from "./contracts";
 import { collectCapitalFacts, type SecCapitalInventory } from "./secCapitalFacts";
 
@@ -39,8 +39,8 @@ function filing(submissions:unknown,cik:string,observedAt:string,includeQuarterl
 }
 const revenueTags=["RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"] as const;
 const durationTags=[...revenueTags,"OperatingIncomeLoss","NetIncomeLoss","NetCashProvidedByUsedInOperatingActivities","PaymentsToAcquirePropertyPlantAndEquipment"];
-function rows(gaap:Obj,tag:string,f:Filing):Obj[]{
-  const unit=obj(obj(gaap[tag]).units).USD;
+function rows(gaap:Obj,tag:string,f:Filing,unitName="USD"):Obj[]{
+  const unit=obj(obj(gaap[tag]).units)[unitName];
   if(!Array.isArray(unit)||unit.length>20000)return [];
   return unit.map(obj).filter(x=>x.accn===f.accn&&x.form===f.form&&x.filed===f.filed);
 }
@@ -48,14 +48,15 @@ function days(start:string,end:string){return (Date.parse(end)-Date.parse(start)
 function starts(gaap:Obj,f:Filing,end:string){
   return [...new Set(durationTags.flatMap(tag=>rows(gaap,tag,f)).filter(x=>x.end===end&&day.safeParse(x.start).success&&days(String(x.start),end)>=350&&days(String(x.start),end)<=380).map(x=>String(x.start)))];
 }
-function value(gaap:Obj,tags:readonly string[],f:Filing,start:string|null,end:string,nonnegative=false):string|null{
-  const matches=tags.flatMap(tag=>rows(gaap,tag,f)).filter(x=>x.end===end&&(start===null?x.start===undefined:x.start===start));
+function value(gaap:Obj,tags:readonly string[],f:Filing,start:string|null,end:string,nonnegative=false,unitName="USD"):string|null{
+  const matches=tags.flatMap(tag=>rows(gaap,tag,f,unitName)).filter(x=>x.end===end&&(start===null?x.start===undefined:x.start===start));
   if(!matches.length||matches.some(x=>typeof x.val!=="number"||!Number.isSafeInteger(x.val)||(nonnegative&&x.val<0)))return null;
   const values=[...new Set(matches.map(x=>String(x.val)))];
   return values.length===1?values[0]:null;
 }
 type AnnualSupplementEvidence=Readonly<{schemaVersion:"1.0";current:AnnualSupplement;prior:AnnualSupplement|null;revisionId:string;scope:"SEC_ANNUAL_SUPPLEMENT";authority:"NONE"}>;
-type Evidence=Readonly<{current:DataEnvelope<AnnualStatement>;prior:DataEnvelope<AnnualStatement>|null;accession:string;filingAcceptedAt:string;observedAt:string;capital:SecCapitalInventory|null;supplement:AnnualSupplementEvidence}>;
+type CapitalEfficiencyEvidence=Readonly<{schemaVersion:"1.0";current:AnnualCapitalEfficiency;prior:AnnualCapitalEfficiency|null;revisionId:string;scope:"SEC_ANNUAL_CAPITAL_EFFICIENCY";authority:"NONE"}>;
+type Evidence=Readonly<{current:DataEnvelope<AnnualStatement>;prior:DataEnvelope<AnnualStatement>|null;accession:string;filingAcceptedAt:string;observedAt:string;capital:SecCapitalInventory|null;supplement:AnnualSupplementEvidence;capitalEfficiency:CapitalEfficiencyEvidence}>;
 /** Shared extraction keyed only by official SEC issuer identity. */
 function extractAnnualFacts(companyFacts:unknown,submissions:unknown,cik:string,observedAt:string){
   if(!/^[0-9]{10}$/.test(cik)||cik==="0000000000")throw Error("SEC_CIK_INVALID");
@@ -89,7 +90,15 @@ function extractAnnualFacts(companyFacts:unknown,submissions:unknown,cik:string,
   const extraCurrent=extra(current),extraPrior=prior?extra(prior):null;
   const supplement:AnnualSupplementEvidence={schemaVersion:"1.0",scope:"SEC_ANNUAL_SUPPLEMENT",authority:"NONE",current:extraCurrent,prior:extraPrior,
     revisionId:"sha256:"+createHash("sha256").update(JSON.stringify(["SEC_ANNUAL_SUPPLEMENT_V1",cik,f.accn,current,prior,extraCurrent,extraPrior])).digest("hex")};
-  return {root,filing:f,current,prior,supplement};
+  const efficiency=(s:AnnualFacts):AnnualCapitalEfficiency=>annualCapitalEfficiencySchema.parse({periodEnd:s.periodEnd,
+    // Do not add potentially overlapping depreciation and amortization tags.
+    reportedDepreciationAndAmortization:value(gaap,["DepreciationDepletionAndAmortization"],f,s.periodStart,s.periodEnd,true),
+    weightedAverageDilutedShares:value(gaap,["WeightedAverageNumberOfDilutedSharesOutstanding"],f,s.periodStart,s.periodEnd,true,"shares"),
+    totalLiabilities:value(gaap,["Liabilities"],f,null,s.periodEnd,true)});
+  const efficiencyCurrent=efficiency(current),efficiencyPrior=prior?efficiency(prior):null;
+  const capitalEfficiency:CapitalEfficiencyEvidence={schemaVersion:"1.0",scope:"SEC_ANNUAL_CAPITAL_EFFICIENCY",authority:"NONE",current:efficiencyCurrent,prior:efficiencyPrior,
+    revisionId:"sha256:"+createHash("sha256").update(JSON.stringify(["SEC_ANNUAL_CAPITAL_EFFICIENCY_V1",cik,f.accn,current,prior,supplement.revisionId,efficiencyCurrent,efficiencyPrior])).digest("hex")};
+  return {root,filing:f,current,prior,supplement,capitalEfficiency};
 }
 /** Caller must supply a server-reviewed issuer/CIK mapping, never a ticker guess or client-supplied identity. */
 export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:unknown,mapping:Mapping,observedAt:string):Evidence{
@@ -110,7 +119,7 @@ export function normalizeSecAnnualStatements(companyFacts:unknown,submissions:un
   let capital:SecCapitalInventory|null=null;
   try { capital=collectCapitalFacts(root,m,filing(submissions,m.cik,observedAt,true),observedAt); } catch { /* No fallback to old capital or guessed facts. */ }
   return {current:make(extracted.current),prior:extracted.prior?make(extracted.prior):null,
-    accession:f.accn,filingAcceptedAt:f.acceptedAt,observedAt,capital,supplement:extracted.supplement};
+    accession:f.accn,filingAcceptedAt:f.acceptedAt,observedAt,capital,supplement:extracted.supplement,capitalEfficiency:extracted.capitalEfficiency};
 }
 type Transport=(url:string,init:RequestInit)=>Promise<Response>;
 async function readJson(url:string,ua:string,transport:Transport):Promise<unknown>{
@@ -130,7 +139,7 @@ export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submission
   return {scope:"SEC_ISSUER_RESEARCH" as const,authority:"NONE" as const,cik,observedAt,
     accession:e.filing.accn,filingAcceptedAt:e.filing.acceptedAt,
     sourceUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(cik))+"/"+e.filing.accn.replaceAll("-","")+"/"+e.filing.accn+"-index.htm",
-    rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,supplement:e.supplement,
+    rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,supplement:e.supplement,capitalEfficiency:e.capitalEfficiency,
     revisionIds:e.prior?[revision(e.current),revision(e.prior)]:[revision(e.current)]};
 }
 type ReadOptions={userAgent:string;transport?:Transport;clock?:()=>Date};

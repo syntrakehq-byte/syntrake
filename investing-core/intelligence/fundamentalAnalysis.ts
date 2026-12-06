@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { validateEnvelope, type DataEnvelope } from "../../market-data-core/contracts";
-import { statementSchema, annualSupplementSchema, type AnnualStatement, type AnnualFacts } from "../../market-data-core/annualStatement";
+import { statementSchema, annualSupplementSchema, annualCapitalEfficiencySchema, type AnnualStatement, type AnnualFacts } from "../../market-data-core/annualStatement";
 export type { AnnualStatement } from "../../market-data-core/annualStatement";
 
 const timestamp = z.iso.datetime({precision:3});
@@ -118,5 +118,24 @@ export function calculateAnnualSupplementMetrics(s:AnnualFacts,prior:AnnualFacts
     returnOnAssets:avgRatio(amount(c?.consolidatedNetIncome??null),amount(c?.totalAssets??null),amount(p?.totalAssets??null)),
     assetTurnover:avgRatio(amount(s.revenue),amount(c?.totalAssets??null),amount(p?.totalAssets??null)),
     parentEquityToAssets:ratio(amount(c?.parentEquity??null),amount(c?.totalAssets??null)),
+  };
+}
+
+/** Explicit descriptive measures only: reported D&A is not necessarily operating D&A;
+ * weighted-average diluted shares are an EPS denominator, not point-in-time dilution.
+ * Neither metric is a substitute for an audited EBITDA or equity bridge. */
+export function calculateCapitalEfficiencyMetrics(s:AnnualFacts,prior:AnnualFacts|null,currentRaw:unknown,priorRaw:unknown,supplementRaw:unknown){
+  const parsed=annualCapitalEfficiencySchema.safeParse(currentRaw),prev=annualCapitalEfficiencySchema.safeParse(priorRaw),extra=annualSupplementSchema.safeParse(supplementRaw);
+  const cur=parsed.success&&parsed.data.periodEnd===s.periodEnd?parsed.data:null;
+  const p=prior&&prev.success&&prev.data.periodEnd===prior.periodEnd&&s.reportingCurrency===prior.reportingCurrency&&s.accountingBasis===prior.accountingBasis&&Date.parse(s.periodStart)-Date.parse(prior.periodEnd)===86400000?prev.data:null;
+  const assets=extra.success&&extra.data.periodEnd===s.periodEnd?amount(extra.data.totalAssets):null;
+  const da=amount(cur?.reportedDepreciationAndAmortization??null),oi=amount(s.operatingIncome);
+  const shares=amount(cur?.weightedAverageDilutedShares??null),oldShares=amount(p?.weightedAverageDilutedShares??null);
+  return {
+    reportedDepreciationAndAmortization:numeric(da),
+    operatingIncomePlusReportedDA:numeric(oi===null||da===null?null:oi+da),
+    weightedAverageDilutedShares:numeric(shares===0n?null:shares),
+    weightedAverageDilutedShareGrowth:!p?missing("NO_COMPARABLE_PERIOD"):shares===0n?missing("NONPOSITIVE_DENOMINATOR"):ratio(subtract(shares,oldShares),oldShares),
+    liabilitiesToAssets:ratio(amount(cur?.totalLiabilities??null),assets),
   };
 }
