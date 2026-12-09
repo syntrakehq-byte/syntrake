@@ -25,6 +25,9 @@ async function main(){
   if(row.financials.projectionHistory.status!=="RESEARCH_ONLY")throw Error("PROJECTION_HISTORY_UNAVAILABLE");
   assert.ok(row.financials.projectionHistory.periods.length>=2);
   console.log("ISSUER_PROJECTION_HISTORY_LIVE_PASS",JSON.stringify({ticker:row.ticker,history:row.financials.projectionHistory}));
+  const notes=row.financials.capitalNoteReconciliation;
+  console.log("ISSUER_CAPITAL_NOTE_RECONCILIATION",JSON.stringify({ticker:row.ticker,notes}));
+  if(notes.status==="RECONCILED_REPORTED_COMPONENTS"){assert.equal(notes.authority,"NONE");assert.equal(notes.completeEquityBridge,null);}
   assert.equal(row.financials.valuationReadiness.status,"BLOCKED");
   console.log("ISSUER_CAPITAL_RESEARCH_LIVE_PASS",{ticker:row.ticker,accession:capital.accession,availableFacts:capital.facts.filter(f=>f.status==="AVAILABLE").length,blockers:row.financials.valuationReadiness.blockers});
   assert.equal(row.instrumentEligibility,"UNAVAILABLE");assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);

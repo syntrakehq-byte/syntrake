@@ -24,3 +24,14 @@ test("capital subtotals remain separate and cover or weighted-average EPS shares
  const inv:SecCapitalInventory={issuerId,cik:"0000320193",status:"PARTIAL",accession:"fixture",form:"10-K",reportDate:"2026-09-30",filingAcceptedAt:asOf,observedAt:asOf,revisionId:"fixture",sourceDocumentUri:"https://www.sec.gov",bridgeAuthority:"NONE",missingReview:["DEBT_COMPONENT_OVERLAP"],facts:[fact("LongTermDebtCurrent","100"),fact("LongTermDebtNoncurrent","200"),fact("LongTermDebtAndFinanceLeaseObligationsCurrent","110"),fact("LongTermDebtAndFinanceLeaseObligationsNoncurrent","210"),fact("EntityCommonStockSharesOutstanding","1000")]};
  const v=inspectCapitalBridge(inv);assert.equal(v.longTermDebtSubtotal?.amount,"300");assert.equal(v.longTermDebtAndFinanceLeasesSubtotal?.amount,"320");assert.equal(v.comprehensiveInterestBearingDebt,null);assert.equal(v.fullyDilutedPointInTimeShares,null);assert.equal(v.completeEquityBridge,null);
 });
+
+
+test("note reconciliation preserves exact filing scope, separate finance leases and missing short-term debt",async()=>{
+ const {reconcileCapitalNoteEvidence}=await import("../intelligence/capitalNoteEvidence");
+ const accession="0001193125-26-436133",reportDate="2026-09-30",observedAt="2026-12-09T18:48:00.000Z";
+ const f=(tag:string,value:string|null)=>({taxonomy:"us-gaap",tag,unit:"USD",kind:"BALANCE",start:null,end:value===null?null:reportDate,value,status:value===null?"MISSING" as const:"AVAILABLE" as const});
+ const inv:SecCapitalInventory={issuerId,cik:"0000789019",status:"PARTIAL",accession,form:"10-Q",reportDate,filingAcceptedAt:"2026-10-28T20:07:39.000Z",observedAt,revisionId:"fixture",sourceDocumentUri:"https://www.sec.gov/Archives/edgar/data/789019/000119312526436133/0001193125-26-436133-index.htm",bridgeAuthority:"NONE",missingReview:[],facts:[f("LongTermDebtCurrent","4391000000"),f("LongTermDebtNoncurrent","31090000000"),f("CommercialPaper",null),f("ShortTermBorrowings",null),f("FinanceLeaseLiabilityCurrent",null),f("FinanceLeaseLiabilityNoncurrent",null)]};
+ const r=reconcileCapitalNoteEvidence(inv);assert.equal(r.status,"RECONCILED_REPORTED_COMPONENTS");if(r.status!=="RECONCILED_REPORTED_COMPONENTS")return;
+ assert.equal(r.reportedFinancingSubtotal,"106454000000");assert.equal(r.financeLeaseTotal,"70973000000");assert.equal(r.reportedCommercialPaper,null);assert.equal(r.comprehensiveInterestBearingDebt,null);assert.equal(r.marketValueOfTotalDebt,null);
+ for(const v of [{...inv,observedAt:"2026-12-08T00:00:00.000Z"},{...inv,accession:"0001193125-26-999999"},{...inv,facts:[...inv.facts,f("LongTermDebtCurrent","1")]},{...inv,facts:inv.facts.map(x=>x.tag==="FinanceLeaseLiabilityCurrent"?f(x.tag,"1"):x)},{...inv,facts:inv.facts.map(x=>x.tag==="ShortTermBorrowings"?f(x.tag,"1"):x)}])assert.equal(reconcileCapitalNoteEvidence(v).status,"UNAVAILABLE");
+});

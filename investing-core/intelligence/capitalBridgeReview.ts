@@ -1,4 +1,5 @@
 import type { SecCapitalInventory } from "../../market-data-core/secCapitalFacts";
+import {reconcileCapitalNoteEvidence} from "./capitalNoteEvidence";
 /** Evidence inventory for review. A subtotal is never labelled comprehensive
  * debt. Combined debt+finance leases and separate debt are alternative bases. */
 export function inspectCapitalBridge(inventory:SecCapitalInventory|null){
@@ -14,6 +15,7 @@ export function inspectCapitalBridge(inventory:SecCapitalInventory|null){
     longTermDebtSubtotal:separate,longTermDebtAndFinanceLeasesSubtotal:combined,
     commercialPaper:get("CommercialPaper")?.value??null,shortTermBorrowings:get("ShortTermBorrowings")?.value??null,
     coverCommonShares:cover?{amount:cover.value,date:cover.end}:null,weightedAverageDilutedShares:eps?{amount:eps.value,start:eps.start,end:eps.end}:null,
+    noteReconciliation:reconcileCapitalNoteEvidence(inventory),
     comprehensiveInterestBearingDebt:null,fullyDilutedPointInTimeShares:null,completeEquityBridge:null,
     blockers:inventory?.missingReview??["CAPITAL_EVIDENCE_UNAVAILABLE"]};
 }
