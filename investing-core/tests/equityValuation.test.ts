@@ -116,3 +116,20 @@ test("canonical daily close reuses gated Market adapter, preserves source qualit
  assert.equal(result.price,"75");assert.equal(result.marketDate,"2026-12-03");assert.equal(result.listingId,listingId);
  assert.equal(result.valuationReady,false);assert.deepEqual(result.quality.flags,["LATENCY_NOT_VERIFIED"]);assert.match(result.sourceRevisionId,/^sha256:[a-f0-9]{64}$/);
 });
+
+
+test("reviewed canonical valuation composes FCFF and WACC with equity bridge and listing quote; never falls back to hypothetical DCF",async()=>{
+ const {evaluateReviewedCanonicalValuation}=await import("../intelligence/reviewedCanonicalValuation");
+ const cases=["CONSERVATIVE","CENTRAL","OPTIMISTIC"].map((name,i)=>({name,years:Array.from({length:3},()=>({revenueGrowthBps:0,operatingMarginBps:1000+1000*i,taxRateBps:0,operatingDaToRevenueBps:500,capexToRevenueBps:500,incrementalOperatingWorkingCapitalBps:1000})),riskFreeBps:400,equityRiskPremiumBps:600,betaMilli:1000,debtSpreadBps:200,debtWeightBps:0,debtTaxRateBps:2500,terminalGrowthBps:0,rationale:"Synthetic composition fixture",evidenceIds:["fixture-input"]}));
+ const review=envelope({issuerId,currency:"USD",baseRevisionId:"annual",reviewedAt:asOf,reviewEvidenceId:"fixture-review",coverage:"REVIEWED_FCFF_INPUTS_V1",scenarios:cases},"forecast-review","review-policy");
+ const i={...canonicalInput,reviewedAssumptions:review,context:{...context,assumptionPolicyId:"review-policy"}};
+ const r=evaluateReviewedCanonicalValuation(i);assert.equal(r.status,"AVAILABLE");if(r.status!=="AVAILABLE")return;
+ assert.equal(r.valuation.scenarios[1].valuePerShare,"190.000000");assert.equal(r.reviewedAssumptionRevisionId,"forecast-review");assert.equal(r.authority,"NONE");
+ for(const bad of [{...i,reviewedAssumptions:null},{...i,reviewedAssumptions:{...review,revisionId:"annual"}},{...i,reviewedAssumptions:{...review,value:{...review.value,baseRevisionId:"other"}}}]){
+  const v=evaluateReviewedCanonicalValuation(bad);assert.equal(v.status,"UNAVAILABLE");if(v.status==="UNAVAILABLE")assert.equal(v.stage,"REVIEWED_DCF");
+ }
+ for(const bad of [{...i,capitalEvidence:null},{...i,quoteEvidence:null},{...i,quoteEvidence:{...i.quoteEvidence,quality:{coverage:"FULL",flags:["LATENCY_NOT_VERIFIED"]}}},{...i,capitalEvidence:{...capital,revisionId:"forecast-review"}}]){
+  const v=evaluateReviewedCanonicalValuation(bad);assert.equal(v.status,"UNAVAILABLE");if(v.status==="UNAVAILABLE")assert.equal(v.stage,"EQUITY");
+ }
+ assert.equal(evaluateReviewedCanonicalValuation({...i,registry:[]}).status,"UNAVAILABLE");
+});

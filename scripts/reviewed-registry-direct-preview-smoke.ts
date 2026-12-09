@@ -14,6 +14,8 @@ async function main(){
    if(r.status!=="RESEARCH_ONLY")throw Error("PREVIEW_REGISTRY_RESEARCH_UNAVAILABLE");
    assert.ok(r.fundamental.metrics.freeCashFlow.value!==null);assert.ok(r.capital);
    assert.equal(r.valuation,null);
+   assert.equal(r.reviewedValuation.status,"UNAVAILABLE");
+   console.log("REGISTRY_LIVE_VALUATION_BOUNDARY",JSON.stringify({ticker:r.ticker,conditional:r.conditionalDcf.status,reviewed:r.reviewedValuation}));
    console.log("REGISTRY_DIRECT_SEC_PASS",JSON.stringify({ticker:r.ticker,issuerId:r.issuerId,instrumentId:r.instrumentId,listingId:r.listingId,accession:r.accession,capitalReview:r.capitalReview,authority:r.authority}));
   }
   console.log("REGISTRY_DIRECT_READ_PASS",{count:rows.length,sha:env.VERCEL_GIT_COMMIT_SHA});

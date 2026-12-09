@@ -1,6 +1,6 @@
 import {createHash} from "node:crypto";
 import {z} from "zod";
-import {validateEnvelope,type DataEnvelope} from "../../market-data-core/contracts";
+import {validateEnvelope} from "../../market-data-core/contracts";
 import {statementSchema,type AnnualStatement} from "../../market-data-core/annualStatement";
 import {SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
 import {analyzeAnnualFundamentals} from "./fundamentalAnalysis";
@@ -17,7 +17,7 @@ const assumptions=z.object({issuerId:z.uuid(),currency:z.literal("USD"),baseRevi
  coverage:z.literal("REVIEWED_FCFF_INPUTS_V1"),scenarios:z.array(scenario).length(3)}).strict()
  .refine(x=>new Set(x.scenarios.map(s=>s.name)).size===3&&x.scenarios.every(s=>s.years.length===x.scenarios[0].years.length));
 const S=1000000n,B=10000n;
-function atoms(v:string){const [w,f=""]=v.split(".");return BigInt(w)*S+BigInt(f.padEnd(6,"0"));}
+function atoms(v:string){const [w,f=""]=v.replace(/^-/,"").split(".");return (BigInt(w)*S+BigInt(f.padEnd(6,"0")))*(v.startsWith("-")?-1n:1n);}
 function fmt(v:bigint){const x=v<0n?-v:v;return (v<0n?"-":"")+(x/S)+"."+(x%S).toString().padStart(6,"0");}
 function round(n:bigint,d:bigint){if(d<=0n)throw Error("FCFF_DENOMINATOR");const a=n<0n?-n:n;return ((2n*a+d)/(2n*d))*(n<0n?-1n:1n);}
 function rate(v:bigint,b:number){return round(v*BigInt(b),B);}
@@ -32,8 +32,8 @@ export function buildReviewedDcf(annualRaw:unknown,reviewRaw:unknown,context:{as
  const a=validateEnvelope(annualRaw,(x):x is AnnualStatement=>statementSchema.safeParse(x).success);
  const r=validateEnvelope(reviewRaw,(x):x is z.infer<typeof assumptions>=>assumptions.safeParse(x).success);
  if(a.status!=="AVAILABLE"||r.status!=="AVAILABLE"||r.schemaVersion!=="1.0"||r.quality.flags.length||
-    r.rights.policyId!==context.approvedReviewPolicyId||!r.rights.display||
-    (r.rights.retentionUntil!==null&&r.rights.retentionUntil<=now)||!r.publishedAt||
+    r.rights.policyId!==context.approvedReviewPolicyId||!r.rights.display||r.revisionId===a.revisionId||
+    (r.rights.retentionUntil!==null&&Date.parse(r.rights.retentionUntil)<=Date.parse(now))||!r.publishedAt||
     [r.publishedAt,r.asKnownAt,r.firstSeenAt,r.ingestedAt,r.value.reviewedAt].some(x=>Date.parse(x)>Date.parse(at))||
     Date.parse(r.publishedAt)<Date.parse(a.asKnownAt)||Date.parse(r.publishedAt)>Date.parse(r.asKnownAt)||
     Date.parse(r.firstSeenAt)>Date.parse(r.asKnownAt)||Date.parse(r.value.reviewedAt)<Date.parse(a.asKnownAt)||
