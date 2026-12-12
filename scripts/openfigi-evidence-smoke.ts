@@ -31,7 +31,8 @@ async function main(){
   assert.equal(x.status,"CORROBORATED_FOR_REVIEW");if(x.status!=="CORROBORATED_FOR_REVIEW")throw Error("CROSSWALK_UNAVAILABLE");
   const route=routes.find(r=>r.candidate.listing?.ticker===x.ticker);assert.ok(route);
   const matched=comparePublicIsinToRegistry({nport:evidence,crosswalk:x,route,registryAsOf:recorded.observedAt,asOf:at});
-  assert.equal(matched.status,"CORROBORATED_FOR_REVIEW");if(matched.status!=="CORROBORATED_FOR_REVIEW")throw Error(matched.reason);
+  if(matched.status!=="CORROBORATED_FOR_REVIEW")throw Error(matched.reason);
+  assert.equal(matched.status,"CORROBORATED_FOR_REVIEW");
   assert.equal(matched.canonicalIsinVerified,false);assert.equal(matched.valuationReady,false);
   console.log("PUBLIC_ISIN_REGISTRY_CORROBORATION",JSON.stringify(matched));
  }
