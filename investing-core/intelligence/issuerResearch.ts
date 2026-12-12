@@ -4,7 +4,7 @@ import {readOpenFigiEvidence} from "../../market-data-core/openFigiEvidence";
 import {screenNyseCommonStock,type OtherDirectory} from "../../market-data-core/filteredCommonStockDiscovery";
 import type {SecIssuerSnapshot} from "../../market-data-core/secIssuerCatalog";
 import {readSecIssuerAnnualResearch,SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
-import {calculateAnnualMetrics,calculateAnnualSupplementMetrics,calculateCapitalEfficiencyMetrics,isCurrentAnnualPeriod} from "./fundamentalAnalysis";
+import {calculateAnnualMetrics,calculateAnnualSupplementMetrics,calculateCapitalEfficiencyMetrics,isCurrentAnnualPeriod,calculateReportedProductiveAssetCashFlow} from "./fundamentalAnalysis";
 import {analyzeProjectionHistory} from "./projectionHistory";
 import {reconcileCapitalNoteEvidence} from "./capitalNoteEvidence";
 
@@ -68,8 +68,9 @@ async function researchScreenedIssuerBatch(sec:SecIssuerSnapshot,candidates:read
     const metrics=calculateAnnualMetrics(e.current,e.prior);
     const supplementaryMetrics=calculateAnnualSupplementMetrics(e.current,e.prior,e.supplement.current,e.supplement.prior);
     const capitalEfficiencyMetrics=calculateCapitalEfficiencyMetrics(e.current,e.prior,e.capitalEfficiency.current,e.capitalEfficiency.prior,e.supplement.current);
+    const productiveAssetCashFlow=calculateReportedProductiveAssetCashFlow(e.current,e.cashFlowFactEvidence,{cik:e.cik,accession:e.accession,asOf:e.observedAt});
     rows.push({...base,status:classify(metrics),financials:{scope:e.scope,reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
-     observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics,supplementaryMetrics,supplementRevisionId:e.supplement.revisionId,capitalEfficiencyMetrics,capitalEfficiencyRevisionId:e.capitalEfficiency.revisionId,capitalInventory:e.capital,capitalNoteReconciliation:reconcileCapitalNoteEvidence(e.capital),projectionHistory:analyzeProjectionHistory(e.projectionHistory,e.observedAt),
+     observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics,cashFlowFactEvidence:e.cashFlowFactEvidence,productiveAssetCashFlow,supplementaryMetrics,supplementRevisionId:e.supplement.revisionId,capitalEfficiencyMetrics,capitalEfficiencyRevisionId:e.capitalEfficiency.revisionId,capitalInventory:e.capital,capitalNoteReconciliation:reconcileCapitalNoteEvidence(e.capital),projectionHistory:analyzeProjectionHistory(e.projectionHistory,e.observedAt),
       valuationReadiness:{status:"BLOCKED" as const,blockers:["CANONICAL_INSTRUMENT_AND_LISTING","APPROVED_CANONICAL_MARKET_QUOTE","REVIEWED_FCFF_ASSUMPTIONS",...(e.capital?e.capital.missingReview:["CURRENT_CAPITAL_EVIDENCE_UNAVAILABLE"])]}}});
    }catch{
     rows.push({...base,status:"FINANCIAL_EVIDENCE_UNAVAILABLE" as const,financials:null});

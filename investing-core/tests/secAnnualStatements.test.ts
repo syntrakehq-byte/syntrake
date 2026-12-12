@@ -214,3 +214,25 @@ test("note depreciation and intangible amortization stay separate, and condition
  assert.equal(evaluateHistoricalDcfSensitivity(e.current,{...e.projectionHistory,periods:e.projectionHistory.periods.map(p=>({...p,noteIntangibleAmortization:null}))},observedAt).status,"UNAVAILABLE");
  assert.equal(evaluateHistoricalDcfSensitivity(e.current,{...e.projectionHistory,accession:"0000320193-26-000999"},observedAt).status,"UNAVAILABLE");
 });
+
+test("productive asset outflow remains distinct from PP&E FCF and conflicting standard facts are visible",async()=>{
+ const {calculateReportedProductiveAssetCashFlow}=await import("../intelligence/fundamentalAnalysis");
+ const x=company(),g=x.facts["us-gaap"];
+ const enriched={...x,facts:{"us-gaap":{...g,PaymentsToAcquireProductiveAssets:unit(fact(150,"2025-01-01")),PaymentsToAcquireIntangibleAssets:unit(fact(20,"2025-01-01"))}}};
+ const e=normalizeSecIssuerAnnualResearch(enriched,filings,mapping.cik,observedAt),original=normalizeSecIssuerAnnualResearch(x,filings,mapping.cik,observedAt);
+ assert.deepEqual(e.revisionIds,original.revisionIds);
+ const ctx={cik:mapping.cik,accession:accn,asOf:observedAt};
+ assert.equal(calculateAnnualMetrics(e.current,e.prior).freeCashFlow.value,"200.000000");
+ const m=calculateReportedProductiveAssetCashFlow(e.current,e.cashFlowFactEvidence,ctx);
+ assert.equal(m.status,"RESEARCH_ONLY");assert.equal(m.operatingCashFlowAfterProductiveAssetPurchases.value,"150.000000");assert.equal(m.canonicalFcfSubstitution,false);
+ const {PaymentsToAcquirePropertyPlantAndEquipment:_,...withoutPpe}=enriched.facts["us-gaap"];void _;
+ const alt=normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":withoutPpe}},filings,mapping.cik,observedAt);
+ assert.equal(calculateAnnualMetrics(alt.current,alt.prior).freeCashFlow.value,null);
+ assert.equal(calculateReportedProductiveAssetCashFlow(alt.current,alt.cashFlowFactEvidence,ctx).operatingCashFlowAfterProductiveAssetPurchases.value,"150.000000");
+ const bad=normalizeSecIssuerAnnualResearch({...enriched,facts:{"us-gaap":{...enriched.facts["us-gaap"],PaymentsToAcquireProductiveAssets:unit(fact(150,"2025-01-01"),fact(151,"2025-01-01")),OperatingIncomeLoss:unit(fact(200,"2025-01-01"),fact(201,"2025-01-01"))}}},filings,mapping.cik,observedAt);
+ assert.equal(bad.cashFlowFactEvidence.facts.find(f=>f.tag==="OperatingIncomeLoss")?.status,"CONFLICT");
+ assert.equal(calculateReportedProductiveAssetCashFlow(bad.current,bad.cashFlowFactEvidence,ctx).status,"UNAVAILABLE");
+ assert.equal(calculateReportedProductiveAssetCashFlow(e.current,e.cashFlowFactEvidence,{...ctx,accession:"0000320193-26-000999"}).status,"UNAVAILABLE");
+ const canonical=normalizeSecAnnualStatements(enriched,filings,mapping,observedAt);
+ assert.deepEqual(canonical.cashFlowFactEvidence,e.cashFlowFactEvidence);
+});

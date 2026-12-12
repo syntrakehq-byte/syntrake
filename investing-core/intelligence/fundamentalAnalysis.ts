@@ -140,6 +140,27 @@ export function calculateCapitalEfficiencyMetrics(s:AnnualFacts,prior:AnnualFact
   };
 }
 
+/** A separate, non-interchangeable research metric for filings using the
+ * broader PaymentsToAcquireProductiveAssets concept. Never add overlapping
+ * PP&E/intangible outflows to that total, never fill V1 FCF or DCF inputs. */
+export function calculateReportedProductiveAssetCashFlow(s:AnnualFacts,raw:unknown,context:{cik:string;accession:string;asOf:string}){
+ const fact=z.object({tag:z.string(),status:z.enum(["AVAILABLE","MISSING","CONFLICT","INVALID"]),value:z.string().regex(/^-?(?:0|[1-9][0-9]{0,23})$/).nullable()}).strict();
+ const parsed=z.object({scope:z.literal("SEC_ANNUAL_CASH_FLOW_REVIEW"),authority:z.literal("NONE"),cik:z.string().regex(/^[0-9]{10}$/),
+  accession:z.string().regex(/^[0-9]{10}-[0-9]{2}-[0-9]{6}$/),observedAt:timestamp,periodStart:z.iso.date(),periodEnd:z.iso.date(),
+  revisionId:z.string().regex(/^sha256:[a-f0-9]{64}$/),facts:z.array(fact).length(8)}).strict().safeParse(raw);
+ const unavailable=(reason:Reason)=>({status:"UNAVAILABLE" as const,authority:"NONE" as const,revisionId:null,operatingCashFlowAfterProductiveAssetPurchases:missing(reason),marginAfterProductiveAssetPurchases:missing(reason),canonicalFcfSubstitution:false});
+ if(!parsed.success||!timestamp.safeParse(context.asOf).success)return unavailable("EVIDENCE_UNAVAILABLE");
+ const d=parsed.data;
+ if(d.cik!==context.cik||d.accession!==context.accession||d.observedAt>context.asOf||d.periodStart!==s.periodStart||d.periodEnd!==s.periodEnd||
+  s.reportingCurrency!=="USD"||s.accountingBasis!=="US_GAAP"||!isCurrentAnnualPeriod(s.periodEnd,context.asOf)||
+  new Set(d.facts.map(f=>f.tag)).size!==d.facts.length||d.facts.some(f=>(f.status==="AVAILABLE")!==(f.value!==null)))return unavailable("EVIDENCE_UNAVAILABLE");
+ const cf=d.facts.find(f=>f.tag==="NetCashProvidedByUsedInOperatingActivities"),capex=d.facts.find(f=>f.tag==="PaymentsToAcquireProductiveAssets");
+ if(!cf||!capex||cf.status!=="AVAILABLE"||capex.status!=="AVAILABLE"||cf.value!==s.operatingCashFlow||capex.value===null||capex.value.startsWith("-"))return unavailable("MISSING_INPUT");
+ const net=subtract(amount(cf.value),amount(capex.value));
+ return {status:"RESEARCH_ONLY" as const,authority:"NONE" as const,revisionId:d.revisionId,
+  operatingCashFlowAfterProductiveAssetPurchases:numeric(net),marginAfterProductiveAssetPurchases:ratio(net,amount(s.revenue)),canonicalFcfSubstitution:false};
+}
+
 // Reviewed annual operating-capital adjustments must come from an independent
 // server-side evidence process, never inferred from partial SEC debt subtotals.
 const reviewedAmount=z.string().regex(/^(?:0|[1-9][0-9]{0,23})(?:[.][0-9]{1,6})?$/);

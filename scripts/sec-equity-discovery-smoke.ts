@@ -20,7 +20,7 @@ async function main(){
    const research=await researchNyseIssuerBatch(sec,source.directory,{asOf:new Date().toISOString(),tickers,approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],userAgent});
    assert.equal(research.rows.length,tickers.length);
    for(const row of research.rows){assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);
-    console.log("NYSE_ISSUER_RESEARCH_LIVE",JSON.stringify({ticker:row.ticker,cik:row.cik,status:row.status,periodEnd:row.financials?.periodEnd??null,metrics:row.financials?.metrics??null}));}
+    console.log("NYSE_ISSUER_RESEARCH_LIVE",JSON.stringify({ticker:row.ticker,cik:row.cik,status:row.status,periodEnd:row.financials?.periodEnd??null,metrics:row.financials?.metrics??null,cashFlowFactEvidence:row.financials?.cashFlowFactEvidence??null,productiveAssetCashFlow:row.financials?.productiveAssetCashFlow??null}));}
   }
  }
 }
