@@ -2,18 +2,18 @@ import { z } from "zod";
 import type { CanonicalIdentity, RegistryEvidence } from "./canonicalIdentityResolver";
 import type { CatalogCandidate, CatalogSource } from "./instrumentDiscovery";
 import { resolveSecIssuerForListing } from "./secIssuerIdentity";
-const uuid=z.uuid(), day=z.iso.date(), time=z.iso.datetime({precision:3}), ticker=z.enum(["AAPL","MSFT"]), figi=z.string().regex(/^[A-Z0-9]{12}$/), cik=z.string().regex(/^[0-9]{10}$/);
+const uuid=z.uuid(), day=z.iso.date(), time=z.iso.datetime({precision:3}), ticker=z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/), figi=z.string().regex(/^[A-Z0-9]{12}$/), cik=z.string().regex(/^[0-9]{10}$/);
 const policy=z.object({id:uuid,key:z.enum(["sec-public-issuer-catalog-v1","openfigi-public-symbology-v1"]),storage:z.literal(true),display:z.literal(false),retentionUntil:time.nullable()}).strict();
 const identifier=z.object({id:uuid,type:z.enum(["CIK","FIGI"]),scope:z.enum(["ISSUER","INSTRUMENT","LISTING"]),value:z.string(),issuerId:uuid.nullable(),instrumentId:uuid.nullable(),listingId:uuid.nullable(),sourceId:uuid,snapshotId:uuid,policyId:uuid,verified:z.literal(true),observedAt:time,validFrom:day.nullable(),validTo:day.nullable()}).strict();
 const alias=z.object({aliasId:uuid,listingId:uuid,instrumentId:uuid,issuerId:uuid,ticker,providerReference:ticker,mic:z.literal("XNGS"),micRole:z.literal("SEGMENT"),currency:z.literal("USD"),denominationCurrency:z.literal("USD"),assetClass:z.literal("EQUITY"),listingFrom:day,listingTo:day.nullable(),aliasFrom:day,aliasTo:day,provider:z.literal("TWELVE_DATA"),providerStatus:z.literal("REVIEW_REQUIRED")}).strict();
 const review=z.object({id:uuid,ticker,cik,instrumentFigi:figi,listingFigi:figi,mic:z.literal("XNGS"),micRole:z.literal("SEGMENT"),hash:z.string().regex(/^[a-f0-9]{64}$/),observedAt:time,snapshotId:uuid}).strict();
 const renewal=z.object({id:uuid,aliasId:uuid,ticker,cik,instrumentFigi:figi,listingFigi:figi,mic:z.literal("XNGS"),micRole:z.literal("SEGMENT"),hash:z.string().regex(/^[a-f0-9]{64}$/),observedAt:time,snapshotId:uuid}).strict();
-const snapshotSchema=z.object({observedAt:time,aliases:z.array(alias).length(2),identifiers:z.array(identifier).length(6),reviews:z.array(review).length(2),policies:z.array(policy).length(2),renewals:z.array(renewal).max(20).optional()}).strict();
+const snapshotSchema=z.object({observedAt:time,aliases:z.array(alias).min(1).max(1000),identifiers:z.array(identifier).min(3).max(3000),reviews:z.array(review).min(1).max(1000),policies:z.array(policy).length(2),renewals:z.array(renewal).max(10000).optional()}).strict();
 export const REVIEWED_ROUTING_POLICY="preview-reviewed-alias-routing-v1";
 export const PREVIEW_REGISTRY_POLICIES=[REVIEWED_ROUTING_POLICY,"sec-public-issuer-catalog-v1","openfigi-public-symbology-v1"] as const;
 type Row={candidate:CatalogCandidate;registry:readonly CanonicalIdentity[];approvedRegistryPolicyIds:readonly string[];reviewId:string;reviewHash:string};
-/** Internal operator-export boundary for this exact two-company pilot, not a
- * browser input or a general registry. The reviewed decision supplies routing
+/** Internal reviewed registry boundary for up to 1000 distinct USD common-stock issuers
+ * within the currently supported XNGS listing scope. Not a browser input. The reviewed decision supplies routing
  * metadata; it is NOT a Twelve Data license or a price snapshot. */
 export function prepareReviewedPreviewRegistry(raw:unknown,asOf:string,observedAt:string):readonly Row[]{
  const d=snapshotSchema.parse(raw);time.parse(asOf);time.parse(observedAt);
@@ -23,8 +23,9 @@ export function prepareReviewedPreviewRegistry(raw:unknown,asOf:string,observedA
    const ids=items.map(x=>(x as unknown as Record<string,string>)[key]);
    if(new Set(ids).size!==ids.length)throw Error("PREVIEW_REGISTRY_DUPLICATE");
  }
- if(new Set(d.aliases.map(x=>x.ticker)).size!==2||new Set(d.aliases.map(x=>x.listingId)).size!==2||
-    new Set(d.aliases.map(x=>x.instrumentId)).size!==2||new Set(d.aliases.map(x=>x.issuerId)).size!==2||
+ const n=d.aliases.length;
+ if(d.reviews.length!==n||d.identifiers.length!==3*n||new Set(d.aliases.map(x=>x.ticker)).size!==n||new Set(d.aliases.map(x=>x.listingId)).size!==n||
+    new Set(d.aliases.map(x=>x.instrumentId)).size!==n||new Set(d.aliases.map(x=>x.issuerId)).size!==n||new Set(d.reviews.map(x=>x.cik)).size!==n||new Set(d.reviews.map(x=>x.instrumentFigi)).size!==n||new Set(d.reviews.map(x=>x.listingFigi)).size!==n||
     new Set(d.policies.map(x=>x.key)).size!==2)throw Error("PREVIEW_REGISTRY_AMBIGUOUS");
  const dayAt=asOf.slice(0,10);
  const active=(from:string|null,to:string|null)=>(from===null||from<=dayAt)&&(to===null||dayAt<to)&&(from===null||to===null||from<to);

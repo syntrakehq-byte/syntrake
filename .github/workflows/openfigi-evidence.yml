@@ -4,6 +4,9 @@ on:
     paths:
       - "market-data-core/openFigiEvidence.ts"
       - "market-data-core/publicIsinCrosswalk.ts"
+      - "market-data-core/secEquityDiscovery.ts"
+      - "market-data-core/tests/secEquityDiscovery.test.ts"
+      - "scripts/sec-equity-discovery-smoke.ts"
       - "market-data-core/tests/publicIsinCrosswalk.test.ts"
       - "market-data-core/tests/openFigiEvidence.test.ts"
       - "scripts/openfigi-evidence-smoke.ts"
@@ -24,6 +27,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: npx tsx --test market-data-core/tests/openFigiEvidence.test.ts market-data-core/tests/publicIsinCrosswalk.test.ts
+      - run: npx tsx --test market-data-core/tests/openFigiEvidence.test.ts market-data-core/tests/publicIsinCrosswalk.test.ts market-data-core/tests/secEquityDiscovery.test.ts
       - run: python3 scripts/sec-nport-identity-evidence.py "$RUNNER_TEMP/nport-identity.json"
       - run: npx tsx scripts/openfigi-evidence-smoke.ts "$RUNNER_TEMP/nport-identity.json"
+      - run: npx tsx scripts/sec-equity-discovery-smoke.ts
