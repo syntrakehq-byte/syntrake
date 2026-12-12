@@ -6,7 +6,7 @@ const pageSchema=z.object({
   contractVersion:z.literal("news-consumer-v1"),consumer:z.literal("INVESTING"),
   news:z.object({schemaVersion:z.literal("1.0"),requestId:id,
     status:z.enum(["AVAILABLE","PARTIAL","STALE","UNAVAILABLE"]),asOf:timestamp,servedAt:timestamp,
-    data:z.array(z.unknown()).max(20),qualityFlags:z.array(z.string()),nextCursor:z.string().min(1).nullable()}),
+    data:z.array(z.unknown()).max(100),qualityFlags:z.array(z.string()),nextCursor:z.string().min(1).nullable()}),
 });
 const publicationSchema=z.object({publicationRevisionId:id,asKnownAt:timestamp});
 const factSchema=z.object({factEventId:id,factRevisionId:id,

@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import { normalizeNewsTlsCaPem, makeNewsDatabasePool, newsDatabaseConnectionUrl } from "./databaseTls";
 import { readNewsForAnalysisV1, type AnalysisNewsInputV1 } from "./analysisNewsConsumer";
 import type { NewsConsumerKindV1 } from "./consumerContracts";
+import {collectInvestingNewsV1,collectCanonicalAssetNewsV1} from "../investing-core/portfolio/pagedNewsEvidence";
 import { GlobalNewsApiV1 } from "./globalNewsApi";
 import { NewsConsumptionApiV1, type EventEvidenceInput, type NewsServiceAuthV1 } from "./n5Api";
 import { PostgresNewsStore, GLOBAL_NEWS_EFFECTIVE_HEALTH_SQL } from "./postgresStore";
@@ -57,6 +58,12 @@ async function withReader<T>(consumer: NewsConsumerKindV1, operation: (api: News
 
 export function readInvestingNewsV1(input: AnalysisNewsInputV1) {
   return withReader("INVESTING", (api, auth) => readNewsForAnalysisV1(new GlobalNewsApiV1(api), auth, "INVESTING", input));
+}
+export function readInvestingPagedNewsV1(asOf:string) {
+  return withReader("INVESTING", (api, auth) => collectInvestingNewsV1(new GlobalNewsApiV1(api), auth, asOf));
+}
+export function readInvestingCanonicalAssetNewsV1(input:Parameters<typeof collectCanonicalAssetNewsV1>[2]) {
+  return withReader("INVESTING", (api, auth) => collectCanonicalAssetNewsV1(new GlobalNewsApiV1(api), auth, input));
 }
 export function readTradingNewsV1(input: AnalysisNewsInputV1) {
   return withReader("TRADING", (api, auth) => readNewsForAnalysisV1(new GlobalNewsApiV1(api), auth, "TRADING", input));

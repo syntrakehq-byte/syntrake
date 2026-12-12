@@ -9,7 +9,7 @@ import { observeDeclaredCash } from "@/investing-core/portfolio/declaredCashObse
 import { projectObservationNewsCoverage } from "@/investing-core/portfolio/observationNewsCoverage";
 import { readMarketDataForCoreConsumer } from "@/market-data-core/consumerMarketService";
 import { getDynamicMarketCore } from "@/market-data-core/dynamicMarketServer";
-import { readInvestingNewsV1 } from "@/news-core/engineNewsReader";
+import { readInvestingPagedNewsV1 } from "@/news-core/engineNewsReader";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,11 +42,11 @@ export async function POST(request: Request) {
     const pairs = snapshot.cashBalances.filter(line => line.currency !== snapshot.baseCurrency)
       .map(line => ({ kind: "FX" as const, symbol: line.currency + "/" + snapshot.baseCurrency,
         mic: null, currency: snapshot.baseCurrency, name: line.currency + "/" + snapshot.baseCurrency }));
-    const batch = pairs.length ? await readMarketDataForCoreConsumer({
+    const batch = pairs.length ? await Promise.resolve().then(()=>readMarketDataForCoreConsumer({
       interval: "1day", consumer: "INVESTING", instruments: pairs,
-    }, getDynamicMarketCore()).catch(() => null) : null;
+    }, getDynamicMarketCore())).catch(() => null) : null;
     const cutoff = new Date().toISOString();
-    const news = await readInvestingNewsV1({ asOf: cutoff, publications: { limit: 20 }, events: { limit: 20 } }).catch(() => null);
+    const news = await readInvestingPagedNewsV1(cutoff).catch(() => null);
     const globalNews = projectObservationNewsCoverage(news, cutoff);
     const estimates = snapshot.cashBalances.map(line => ({
       currency: line.currency, ...observeDeclaredCash(line, snapshot.baseCurrency, cutoff,
