@@ -15,6 +15,8 @@ on:
       - "docs/investing/evidence/preview-registry-readback-20261206.json"
       - "investing-core/tests/secAnnualStatements.test.ts"
       - "scripts/issuer-research-smoke.ts"
+      - "scripts/sec_original_annual_evidence.py"
+      - "scripts/test_sec_original_annual_evidence.py"
       - ".github/workflows/issuer-fundamental-research.yml"
   workflow_dispatch:
 permissions:
@@ -33,5 +35,7 @@ jobs:
       - run: npm ci
       - run: npx tsx --test investing-core/tests/secAnnualStatements.test.ts investing-core/tests/fundamentalAnalysis.test.ts investing-core/tests/equityValuation.test.ts investing-core/tests/discountedCashFlow.test.ts
       - run: npx tsx scripts/issuer-research-smoke.ts
+      - run: python3 -m unittest discover -s scripts -p test_sec_original_annual_evidence.py
+      - run: python3 scripts/sec_original_annual_evidence.py 0000824142 0001675149
       - run: npx tsx --test investing-core/tests/reviewedRegistryResearch.test.ts investing-core/tests/reviewedDcfAssumptions.test.ts investing-core/tests/reviewedRegistryDirectReader.test.ts
       - run: npx tsx scripts/reviewed-registry-research-smoke.ts
