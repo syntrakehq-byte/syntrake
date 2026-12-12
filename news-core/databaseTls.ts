@@ -40,14 +40,14 @@ export function newsDatabaseConnectionUrl(raw: string, role: NewsDatabaseRole, e
 
 // Supavisor may not propagate startup options. Initialize and verify each
 // session before it is handed to any caller, preserving the role boundary.
-import { Pool, type PoolClient } from "pg";
+import { Pool, type ClientBase } from "pg";
 export function makeNewsDatabasePool(raw: string, role: NewsDatabaseRole, ca: string, config: { max: number; connectionTimeoutMillis: number; idleTimeoutMillis: number; statement_timeout: number; application_name: string }, environment = process.env.VERCEL_ENV): Pool {
   const { url, sessionPooler } = newsDatabaseConnectionUrl(raw, role, environment);
   const { statement_timeout, ...rest } = config;
   const settings = {
     ...rest, connectionString: url.toString(),
     ssl: { ca: normalizeNewsTlsCaPem(ca), rejectUnauthorized: true },
-    ...(sessionPooler ? { onConnect: async (client: PoolClient) => {
+    ...(sessionPooler ? { onConnect: async (client: ClientBase) => {
       await client.query("SET ROLE " + role);
       await client.query("select set_config('statement_timeout', $1, false)", [String(statement_timeout)]);
       const check = await client.query<{ role_name: string }>("select current_user as role_name");
