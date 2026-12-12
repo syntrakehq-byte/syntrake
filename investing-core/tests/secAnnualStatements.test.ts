@@ -249,3 +249,19 @@ test("issuer industry is evidence-bound and finance requires a specialized model
  assert.equal(assessIndustryMetricApplicability(missing.industry,ctx).status,"UNAVAILABLE");
  assert.deepEqual(e.revisionIds,ordinary.revisionIds);
 });
+
+test("reconcile exact original facts only, distinguish broader revenues and machinery purchases",async()=>{
+ const {reconcileOriginalAnnualResearch}=await import("../intelligence/originalAnnualReconciliation");
+ const x=company(),g=x.facts["us-gaap"];
+ const {OperatingIncomeLoss:_,PaymentsToAcquirePropertyPlantAndEquipment:__,...rest}=g;void _;void __;
+ const e=normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":rest}},filings,mapping.cik,observedAt);
+ const reported=(tag:string,value:string)=>({namespace:"http://fasb.org/us-gaap/2025",tag,scope:"STANDARD_FACT",status:"REPORTED",value});
+ const raw={cik:mapping.cik,accession:accn,acceptedAt:e.filingAcceptedAt,sourceUri:"https://www.sec.gov/Archives/edgar/data/320193/"+accn.replaceAll("-","")+"/fixture_htm.xml",contentHash:"a".repeat(64),observedAt,authority:"NONE",canonicalPromotion:false,periodStart:e.current.periodStart,periodEnd:e.current.periodEnd,rows:[reported("NetCashProvidedByUsedInOperatingActivities","300"),reported("OperatingIncomeLoss","200"),reported("RevenueFromContractWithCustomerExcludingAssessedTax","1000"),reported("RevenueFromContractWithCustomerIncludingAssessedTax","1200"),reported("PaymentsToAcquireMachineryAndEquipment","150")]};
+ const r=reconcileOriginalAnnualResearch(e,raw,observedAt);
+ assert.equal(r.status,"RESEARCH_ONLY");if(r.status!=="RESEARCH_ONLY")return;
+ assert.deepEqual(r.recoveredFields,["operatingIncome"]);assert.equal(r.metrics.operatingMargin.value,"0.200000");assert.equal(r.metrics.freeCashFlow.value,null);
+ assert.equal(r.alternativeMetrics.operatingIncomeOverRevenueIncludingAssessedTax,"0.166667");assert.equal(r.alternativeMetrics.operatingCashFlowAfterMachineryAndEquipmentPurchases,"150");assert.equal(e.current.operatingIncome,null);
+ assert.equal(reconcileOriginalAnnualResearch(e,{...raw,rows:raw.rows.map(f=>f.tag==="NetCashProvidedByUsedInOperatingActivities"?{...f,value:"301"}:f)},observedAt).status,"UNAVAILABLE");
+ assert.equal(reconcileOriginalAnnualResearch(e,{...raw,cik:"0000789019"},observedAt).status,"UNAVAILABLE");
+ assert.equal(reconcileOriginalAnnualResearch(e,{...raw,observedAt:"2026-12-05T00:00:00.000Z"},observedAt).status,"UNAVAILABLE");
+});

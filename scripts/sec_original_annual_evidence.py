@@ -23,6 +23,7 @@ STANDARD = {
     "GrossProfit", "NetCashProvidedByUsedInOperatingActivities",
     "PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets",
     "PaymentsToAcquireIntangibleAssets", "DepreciationDepletionAndAmortization",
+    "RevenueFromContractWithCustomerIncludingAssessedTax", "PaymentsToAcquireMachineryAndEquipment",
 }
 RELEVANT = re.compile(r"revenue|netsales|operatingincome|incomefromoperations|capitalexpenditures|paymentstoacquire|depreciation|amortization", re.I)
 

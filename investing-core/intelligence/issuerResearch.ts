@@ -6,6 +6,7 @@ import type {SecIssuerSnapshot} from "../../market-data-core/secIssuerCatalog";
 import {readSecIssuerAnnualResearch,SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
 import {calculateAnnualMetrics,calculateAnnualSupplementMetrics,calculateCapitalEfficiencyMetrics,isCurrentAnnualPeriod,calculateReportedProductiveAssetCashFlow} from "./fundamentalAnalysis";
 import {analyzeProjectionHistory} from "./projectionHistory";
+import {reconcileOriginalAnnualResearch} from "./originalAnnualReconciliation";
 import {assessIndustryMetricApplicability} from "./industryMetricApplicability";
 import {reconcileCapitalNoteEvidence} from "./capitalNoteEvidence";
 
@@ -25,6 +26,7 @@ function classify(metrics:Metrics){
 type ResearchOptions={
  asOf:string;afterTicker?:string;limit?:number;tickers?:readonly string[];
  approvedRightsPolicyIds:readonly string[];userAgent:string;transport?:typeof fetch;clock?:()=>Date;
+ originalAnnualReader?:(cik:string)=>Promise<unknown>;
 };
 type ScreenedCandidate=Readonly<{ticker:string;cik:string;mic:"XNGS"|"XNYS"}>;
 export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:NasdaqDirectory,options:ResearchOptions){
@@ -70,8 +72,14 @@ async function researchScreenedIssuerBatch(sec:SecIssuerSnapshot,candidates:read
     const supplementaryMetrics=calculateAnnualSupplementMetrics(e.current,e.prior,e.supplement.current,e.supplement.prior);
     const capitalEfficiencyMetrics=calculateCapitalEfficiencyMetrics(e.current,e.prior,e.capitalEfficiency.current,e.capitalEfficiency.prior,e.supplement.current);
     const productiveAssetCashFlow=calculateReportedProductiveAssetCashFlow(e.current,e.cashFlowFactEvidence,{cik:e.cik,accession:e.accession,asOf:e.observedAt});
+    let originalReconciliation:ReturnType<typeof reconcileOriginalAnnualResearch>|null=null;
+    if(options.originalAnnualReader&&[e.current.revenue,e.current.operatingIncome,e.current.operatingCashFlow,e.current.capexOutflow].some(x=>x===null)){
+     try{const raw=await options.originalAnnualReader(e.cik);const cutoff=(options.clock??(()=>new Date()))().toISOString();
+      if(Date.parse(cutoff)-Date.parse(options.asOf)<=300000)originalReconciliation=reconcileOriginalAnnualResearch(e,raw,cutoff);
+     }catch{/* Original evidence unavailable; retain the independently validated API result. */}
+    }
     rows.push({...base,status:classify(metrics),financials:{scope:e.scope,reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
-     observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics,industry:e.industry,industryApplicability:assessIndustryMetricApplicability(e.industry,{cik:e.cik,asOf:e.observedAt}),cashFlowFactEvidence:e.cashFlowFactEvidence,productiveAssetCashFlow,supplementaryMetrics,supplementRevisionId:e.supplement.revisionId,capitalEfficiencyMetrics,capitalEfficiencyRevisionId:e.capitalEfficiency.revisionId,capitalInventory:e.capital,capitalNoteReconciliation:reconcileCapitalNoteEvidence(e.capital),projectionHistory:analyzeProjectionHistory(e.projectionHistory,e.observedAt),
+     observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics,originalReconciliation,industry:e.industry,industryApplicability:assessIndustryMetricApplicability(e.industry,{cik:e.cik,asOf:e.observedAt}),cashFlowFactEvidence:e.cashFlowFactEvidence,productiveAssetCashFlow,supplementaryMetrics,supplementRevisionId:e.supplement.revisionId,capitalEfficiencyMetrics,capitalEfficiencyRevisionId:e.capitalEfficiency.revisionId,capitalInventory:e.capital,capitalNoteReconciliation:reconcileCapitalNoteEvidence(e.capital),projectionHistory:analyzeProjectionHistory(e.projectionHistory,e.observedAt),
       valuationReadiness:{status:"BLOCKED" as const,blockers:["CANONICAL_INSTRUMENT_AND_LISTING","APPROVED_CANONICAL_MARKET_QUOTE","REVIEWED_FCFF_ASSUMPTIONS",...(e.capital?e.capital.missingReview:["CURRENT_CAPITAL_EVIDENCE_UNAVAILABLE"])]}}});
    }catch{
     rows.push({...base,status:"FINANCIAL_EVIDENCE_UNAVAILABLE" as const,financials:null});
