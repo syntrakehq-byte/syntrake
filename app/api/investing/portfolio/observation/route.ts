@@ -9,7 +9,7 @@ import { observeDeclaredCash } from "@/investing-core/portfolio/declaredCashObse
 import { projectObservationNewsCoverage } from "@/investing-core/portfolio/observationNewsCoverage";
 import { readMarketDataForCoreConsumer } from "@/market-data-core/consumerMarketService";
 import { getDynamicMarketCore } from "@/market-data-core/dynamicMarketServer";
-import { readInvestingPagedNewsV1 } from "@/news-core/engineNewsReader";
+import { readInvestingPagedNewsV1 } from "@/investing-core/server/pagedNewsReader";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

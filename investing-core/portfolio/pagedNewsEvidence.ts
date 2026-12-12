@@ -29,6 +29,7 @@ async function collect<T,R>(cutoff:string,fetchPage:(cursor:string|null)=>Promis
   if(result.contractVersion!=="news-global-v1"||p.schemaVersion!=="1.0"||Date.parse(p.asOf)!==Date.parse(cutoff)||!at.safeParse(p.servedAt).success||Date.parse(p.servedAt)<Date.parse(cutoff)||!Array.isArray(p.data)||p.data.length>INVESTING_NEWS_PAGE_SIZE||
     !Array.isArray(p.qualityFlags)||!Array.isArray(p.sourceRefs)||!id.safeParse(p.requestId).success)throw Error("NEWS_PAGE_INVALID");
   requestId=p.requestId;servedAt=p.servedAt;
+  if(!["AVAILABLE","PARTIAL","STALE","UNAVAILABLE"].includes(p.status)||!["FULL","PARTIAL","NONE"].includes(result.coverage)||p.qualityFlags.some(x=>typeof x!=="string")||p.sourceRefs.some(x=>typeof x!=="string"))throw Error("NEWS_PAGE_INVALID");
   if(p.status==="UNAVAILABLE"){flags.add("READ_UNAVAILABLE");failed=true;break;}
   if(p.status!=="AVAILABLE"||result.coverage!=="FULL")flags.add("PARTIAL_UPSTREAM_COVERAGE");
   for(const flag of p.qualityFlags)flags.add(flag);
