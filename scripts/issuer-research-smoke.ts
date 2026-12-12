@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {readSecIssuerCatalog} from "../market-data-core/secIssuerCatalog";
-import {readNasdaqDirectory} from "../market-data-core/nasdaqResearchUniverse";
+import {readNasdaqDirectory,screenNasdaqResearchUniverse} from "../market-data-core/nasdaqResearchUniverse";
 import {SEC_ANNUAL_POLICY} from "../market-data-core/secAnnualStatements";
 import {OPENFIGI_POLICY} from "../market-data-core/openFigiEvidence";
 import {researchNasdaqIssuerBatch} from "../investing-core/intelligence/issuerResearch";
@@ -33,5 +33,13 @@ async function main(){
   assert.equal(row.instrumentEligibility,"UNAVAILABLE");assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);
  }
  console.log("ISSUER_RESEARCH_LIVE_PASS",{count:r.rows.length,eligible:0});
+ // Select the next two eligible issuers dynamically, excluding regression targets.
+ const selected=screenNasdaqResearchUniverse(sec,directory,new Date().toISOString()).candidates.filter(x=>!["AAPL","MSFT"].includes(x.ticker)).slice(0,2).map(x=>x.ticker);
+ assert.equal(selected.length,2);
+ const expanded=await researchNasdaqIssuerBatch(sec,directory,{asOf:new Date().toISOString(),tickers:selected,approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],userAgent});
+ assert.equal(expanded.rows.length,2);
+ for(const row of expanded.rows){assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);
+  console.log("ADDITIONAL_ISSUER_RESEARCH_LIVE",JSON.stringify({ticker:row.ticker,cik:row.cik,status:row.status,identity:row.identityEvidence.reason,periodEnd:row.financials?.periodEnd??null,freeCashFlow:row.financials?.metrics.freeCashFlow.value??null,operatingMargin:row.financials?.metrics.operatingMargin.value??null}));}
+
 }
 main().catch(e=>{console.error("ISSUER_RESEARCH_LIVE_FAILED",e instanceof Error?e.message:"UNKNOWN");process.exitCode=1;});
