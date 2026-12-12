@@ -39,7 +39,7 @@ async function main(){
  const expanded=await researchNasdaqIssuerBatch(sec,directory,{asOf:new Date().toISOString(),tickers:selected,approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],userAgent});
  assert.equal(expanded.rows.length,2);
  for(const row of expanded.rows){assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);
-  console.log("ADDITIONAL_ISSUER_RESEARCH_LIVE",JSON.stringify({ticker:row.ticker,cik:row.cik,status:row.status,identity:row.identityEvidence.reason,periodEnd:row.financials?.periodEnd??null,freeCashFlow:row.financials?.metrics.freeCashFlow.value??null,operatingMargin:row.financials?.metrics.operatingMargin.value??null,cashFlowFactEvidence:row.financials?.cashFlowFactEvidence??null,productiveAssetCashFlow:row.financials?.productiveAssetCashFlow??null}));}
+  console.log("ADDITIONAL_ISSUER_RESEARCH_LIVE",JSON.stringify({ticker:row.ticker,cik:row.cik,status:row.status,identity:row.identityEvidence.reason,periodEnd:row.financials?.periodEnd??null,freeCashFlow:row.financials?.metrics.freeCashFlow.value??null,operatingMargin:row.financials?.metrics.operatingMargin.value??null,industry:row.financials?.industry??null,industryApplicability:row.financials?.industryApplicability??null,cashFlowFactEvidence:row.financials?.cashFlowFactEvidence??null,productiveAssetCashFlow:row.financials?.productiveAssetCashFlow??null}));}
 
 }
 main().catch(e=>{console.error("ISSUER_RESEARCH_LIVE_FAILED",e instanceof Error?e.message:"UNKNOWN");process.exitCode=1;});

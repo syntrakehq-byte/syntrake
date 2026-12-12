@@ -2,6 +2,7 @@ import { prepareReviewedPreviewRegistry } from "../../market-data-core/reviewedP
 import { SEC_ANNUAL_POLICY } from "../../market-data-core/secAnnualStatements";
 import { readResolvedSecFundamentals } from "./equityValuation";
 import { analyzeAnnualFundamentals,calculateAnnualSupplementMetrics,calculateCapitalEfficiencyMetrics,calculateReportedProductiveAssetCashFlow } from "./fundamentalAnalysis";
+import {assessIndustryMetricApplicability} from "./industryMetricApplicability";
 import {analyzeProjectionHistory} from "./projectionHistory";
 import {evaluateHistoricalDcfSensitivity} from "./historicalDcfSensitivity";
 import {inspectCapitalBridge} from "./capitalBridgeReview";
@@ -24,12 +25,13 @@ export async function researchReviewedPreviewRegistry(raw:unknown,options:{userA
    const supplementaryMetrics=calculateAnnualSupplementMetrics(annual,prior,r.evidence.supplement.current,r.evidence.supplement.prior);
    const capitalEfficiencyMetrics=calculateCapitalEfficiencyMetrics(annual,prior,r.evidence.capitalEfficiency.current,r.evidence.capitalEfficiency.prior,r.evidence.supplement.current);
    const projectionHistory=analyzeProjectionHistory(r.evidence.projectionHistory,observedAt);
+   const industryApplicability=assessIndustryMetricApplicability(r.evidence.industry,{cik:r.evidence.cashFlowFactEvidence.cik,asOf:observedAt});
    // Live current-only SEC research has no approved forecast, bridge or quote producer yet.
    // Run the same canonical composition boundary; do not promote sensitivity output.
    const reviewed=evaluateReviewedCanonicalValuation({...p,annualEvidence:r.evidence.current,reviewedAssumptions:null,capitalEvidence:null,quoteEvidence:null,
      context:{asOf:observedAt,observedAt,assumptionPolicyId:"reviewed-fcff-not-configured",capitalPolicyId:"reviewed-capital-not-configured",quotePolicyId:"canonical-quote-not-configured"}});
    rows.push({status:"RESEARCH_ONLY" as const,ticker:id.listing.ticker,issuerId:id.issuerRef,instrumentId:id.instrumentRef,listingId:id.listingRef,
-      reviewId:p.reviewId,identityEvidenceIds:r.identityEvidenceIds,accession:r.evidence.accession,fundamental,cashFlowFactEvidence:r.evidence.cashFlowFactEvidence,productiveAssetCashFlow:calculateReportedProductiveAssetCashFlow(annual,r.evidence.cashFlowFactEvidence,{cik:r.evidence.cashFlowFactEvidence.cik,accession:r.evidence.accession,asOf:observedAt}),supplementaryMetrics,capitalEfficiencyMetrics,supplementRevisionId:r.evidence.supplement.revisionId,capitalEfficiencyRevisionId:r.evidence.capitalEfficiency.revisionId,projectionHistory,conditionalDcf:evaluateHistoricalDcfSensitivity(r.evidence.current,r.evidence.projectionHistory,observedAt),capital:r.evidence.capital,capitalReview:inspectCapitalBridge(r.evidence.capital),
+      reviewId:p.reviewId,identityEvidenceIds:r.identityEvidenceIds,accession:r.evidence.accession,fundamental,industry:r.evidence.industry,industryApplicability,cashFlowFactEvidence:r.evidence.cashFlowFactEvidence,productiveAssetCashFlow:calculateReportedProductiveAssetCashFlow(annual,r.evidence.cashFlowFactEvidence,{cik:r.evidence.cashFlowFactEvidence.cik,accession:r.evidence.accession,asOf:observedAt}),supplementaryMetrics,capitalEfficiencyMetrics,supplementRevisionId:r.evidence.supplement.revisionId,capitalEfficiencyRevisionId:r.evidence.capitalEfficiency.revisionId,projectionHistory,conditionalDcf:industryApplicability.dcfApplicability==="SPECIALIZED_MODEL_REQUIRED"?null:evaluateHistoricalDcfSensitivity(r.evidence.current,r.evidence.projectionHistory,observedAt),capital:r.evidence.capital,capitalReview:inspectCapitalBridge(r.evidence.capital),
       valuation:null,reviewedValuation:reviewed,valuationBlockers:["REVIEWED_FCFF_ASSUMPTIONS","COMPLETE_REVIEWED_EQUITY_BRIDGE","APPROVED_CANONICAL_QUOTE"],authority:"NONE" as const});
  }
  return rows;

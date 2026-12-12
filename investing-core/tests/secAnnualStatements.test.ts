@@ -236,3 +236,16 @@ test("productive asset outflow remains distinct from PP&E FCF and conflicting st
  const canonical=normalizeSecAnnualStatements(enriched,filings,mapping,observedAt);
  assert.deepEqual(canonical.cashFlowFactEvidence,e.cashFlowFactEvidence);
 });
+
+test("issuer industry is evidence-bound and finance requires a specialized model",async()=>{
+ const {assessIndustryMetricApplicability}=await import("../intelligence/industryMetricApplicability");
+ const e=normalizeSecIssuerAnnualResearch(company(),{...filings,sic:"6022",sicDescription:"State Commercial Banks"},mapping.cik,observedAt);
+ const ctx={cik:mapping.cik,asOf:observedAt};
+ const r=assessIndustryMetricApplicability(e.industry,ctx);assert.equal(r.dcfApplicability,"SPECIALIZED_MODEL_REQUIRED");assert.equal(r.peerRanking,null);
+ assert.equal(assessIndustryMetricApplicability(e.industry,{...ctx,cik:"0000789019"}).status,"UNAVAILABLE");
+ const ordinary=normalizeSecIssuerAnnualResearch(company(),{...filings,sic:"3571",sicDescription:"Electronic Computers"},mapping.cik,observedAt);
+ assert.equal(assessIndustryMetricApplicability(ordinary.industry,ctx).dcfApplicability,"REVIEW_REQUIRED");
+ const missing=normalizeSecIssuerAnnualResearch(company(),filings,mapping.cik,observedAt);
+ assert.equal(assessIndustryMetricApplicability(missing.industry,ctx).status,"UNAVAILABLE");
+ assert.deepEqual(e.revisionIds,ordinary.revisionIds);
+});

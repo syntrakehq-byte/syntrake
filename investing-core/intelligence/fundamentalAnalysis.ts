@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {cashFlowReviewTags} from "../../market-data-core/secAnnualStatements";
 import { validateEnvelope, type DataEnvelope } from "../../market-data-core/contracts";
 import { statementSchema, annualSupplementSchema, annualCapitalEfficiencySchema, type AnnualStatement, type AnnualFacts } from "../../market-data-core/annualStatement";
 export type { AnnualStatement } from "../../market-data-core/annualStatement";
@@ -147,13 +148,13 @@ export function calculateReportedProductiveAssetCashFlow(s:AnnualFacts,raw:unkno
  const fact=z.object({tag:z.string(),status:z.enum(["AVAILABLE","MISSING","CONFLICT","INVALID"]),value:z.string().regex(/^-?(?:0|[1-9][0-9]{0,23})$/).nullable()}).strict();
  const parsed=z.object({scope:z.literal("SEC_ANNUAL_CASH_FLOW_REVIEW"),authority:z.literal("NONE"),cik:z.string().regex(/^[0-9]{10}$/),
   accession:z.string().regex(/^[0-9]{10}-[0-9]{2}-[0-9]{6}$/),observedAt:timestamp,periodStart:z.iso.date(),periodEnd:z.iso.date(),
-  revisionId:z.string().regex(/^sha256:[a-f0-9]{64}$/),facts:z.array(fact).length(8)}).strict().safeParse(raw);
+  revisionId:z.string().regex(/^sha256:[a-f0-9]{64}$/),facts:z.array(fact).length(cashFlowReviewTags.length)}).strict().safeParse(raw);
  const unavailable=(reason:Reason)=>({status:"UNAVAILABLE" as const,authority:"NONE" as const,revisionId:null,operatingCashFlowAfterProductiveAssetPurchases:missing(reason),marginAfterProductiveAssetPurchases:missing(reason),canonicalFcfSubstitution:false});
  if(!parsed.success||!timestamp.safeParse(context.asOf).success)return unavailable("EVIDENCE_UNAVAILABLE");
  const d=parsed.data;
  if(d.cik!==context.cik||d.accession!==context.accession||d.observedAt>context.asOf||d.periodStart!==s.periodStart||d.periodEnd!==s.periodEnd||
   s.reportingCurrency!=="USD"||s.accountingBasis!=="US_GAAP"||!isCurrentAnnualPeriod(s.periodEnd,context.asOf)||
-  new Set(d.facts.map(f=>f.tag)).size!==d.facts.length||d.facts.some(f=>(f.status==="AVAILABLE")!==(f.value!==null)))return unavailable("EVIDENCE_UNAVAILABLE");
+  new Set(d.facts.map(f=>f.tag)).size!==d.facts.length||cashFlowReviewTags.some(tag=>!d.facts.some(f=>f.tag===tag))||d.facts.some(f=>(f.status==="AVAILABLE")!==(f.value!==null)))return unavailable("EVIDENCE_UNAVAILABLE");
  const cf=d.facts.find(f=>f.tag==="NetCashProvidedByUsedInOperatingActivities"),capex=d.facts.find(f=>f.tag==="PaymentsToAcquireProductiveAssets");
  if(!cf||!capex||cf.status!=="AVAILABLE"||capex.status!=="AVAILABLE"||cf.value!==s.operatingCashFlow||capex.value===null||capex.value.startsWith("-"))return unavailable("MISSING_INPUT");
  const net=subtract(amount(cf.value),amount(capex.value));
