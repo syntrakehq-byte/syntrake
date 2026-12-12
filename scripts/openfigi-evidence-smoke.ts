@@ -4,6 +4,8 @@ import {readOpenFigiEvidence,corroborateOpenFigiCrosswalk} from "../market-data-
 import {readNasdaqDirectory,screenNasdaqResearchUniverse} from "../market-data-core/nasdaqResearchUniverse";
 import {readFileSync} from "node:fs";
 import {z} from "zod";
+import {prepareReviewedPreviewRegistry} from "../market-data-core/reviewedPreviewRegistry";
+import {comparePublicIsinToRegistry} from "../market-data-core/publicIsinCrosswalk";
 async function main(){
  const sec=await readSecIssuerCatalog({userAgent:"SYNTRAKE Registry Research security@syntrake.com"});
  const evidenceFile=process.argv[2];
@@ -22,6 +24,17 @@ async function main(){
  assert.notEqual(rows[0].figi?.shareClassFIGI,rows[1].figi?.shareClassFIGI);
  const crosswalk=jobs.map((_,i)=>corroborateOpenFigiCrosswalk(rows[i],rows[i+jobs.length]));
  for(const r of crosswalk){assert.equal(r.status,"CORROBORATED_FOR_REVIEW");console.log("CANONICAL_CROSSWALK_REVIEW",JSON.stringify({result:r,nport:evidence.sourceUri,nportHash:evidence.hash,nportObservedAt:evidence.observedAt,reportDate:evidence.reportDate,nasdaqHash:screen.nasdaqHash,authority:"NONE"}));}
+ const recorded=JSON.parse(readFileSync("docs/investing/evidence/preview-registry-readback-20261206.json","utf8"));
+ const routes=prepareReviewedPreviewRegistry(recorded,recorded.observedAt,recorded.observedAt);
+ const at=new Date().toISOString();
+ for(const x of crosswalk){
+  assert.equal(x.status,"CORROBORATED_FOR_REVIEW");if(x.status!=="CORROBORATED_FOR_REVIEW")throw Error("CROSSWALK_UNAVAILABLE");
+  const route=routes.find(r=>r.candidate.listing?.ticker===x.ticker);assert.ok(route);
+  const matched=comparePublicIsinToRegistry({nport:evidence,crosswalk:x,route,registryAsOf:recorded.observedAt,asOf:at});
+  assert.equal(matched.status,"CORROBORATED_FOR_REVIEW");if(matched.status!=="CORROBORATED_FOR_REVIEW")throw Error(matched.reason);
+  assert.equal(matched.canonicalIsinVerified,false);assert.equal(matched.valuationReady,false);
+  console.log("PUBLIC_ISIN_REGISTRY_CORROBORATION",JSON.stringify(matched));
+ }
  console.log("OPENFIGI_LIVE_PASS",{count:crosswalk.length,canonicalPromotions:0});
 }
 main().catch(e=>{console.error("OPENFIGI_LIVE_FAILED",e instanceof Error?e.message:"UNKNOWN");process.exitCode=1;});
