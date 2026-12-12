@@ -293,11 +293,29 @@ test("real SEC issuer filing -> durable PG17 publication -> verified issuer link
    const observation=batch.observations.find(x=>x.publicationId===p.publicationId);assert.ok(observation);
    const scope="issuer-link:"+cik;await installTarget(store,scope,cik);
    await store.ingestAdministrative({publications:[p],observations:[observation],checkpoint:{sourceId:"sec-edgar",collectionScopeKey:scope,cursor:null,updatedAt:p.firstSeenAt}});
-   const asOf=new Date().toISOString();
+   // A sealed frontier is deliberately in the near future. A committed
+   // row is not yet a PIT-visible row. Wait for the actual read clock,
+   // never manufacture a future cutoff to make the test pass.
+   const deadline=Date.now()+15000;
+   let asOf=new Date().toISOString();
+   while(!(await store.readPublicationRevisionsAsOf(asOf,p.publicationId)).length){
+    if(Date.now()>=deadline)throw Error("SEC_PUBLICATION_VISIBILITY_TIMEOUT");
+    await new Promise(resolve=>setTimeout(resolve,100));
+    asOf=new Date().toISOString();
+   }
    const input={publication:p,observation,registry,approvedRegistryPolicyIds:["sec-public-issuer-catalog-v1"],asOf};
-   const linked=await persistSecFilingIssuerLink(store,input);assert.equal(linked.status,"EXACT_ISSUER");if(!("inserted" in linked))throw Error("SEC_LINK_UNAVAILABLE");assert.equal(linked.inserted,true);
+   const linked=await persistSecFilingIssuerLink(store,input);
+   if(linked.status!=="EXACT_ISSUER")throw Error("SEC_LINK_UNAVAILABLE:"+linked.reason);
+   assert.equal(linked.inserted,true);
    const replay=await persistSecFilingIssuerLink(store,input);assert.ok("inserted" in replay);assert.equal(replay.inserted,false);
-   const rows=await store.readEntityLinksAsOf(new Date(Date.now()+10000).toISOString(),p.publicationId);assert.equal(rows.length,1);assert.equal(rows[0].identityStatus,"EXACT");assert.equal(rows[0].listingId,null);
+   const linkDeadline=Date.now()+15000;
+   let rows=await store.readEntityLinksAsOf(new Date().toISOString(),p.publicationId);
+   while(!rows.length){
+    if(Date.now()>=linkDeadline)throw Error("SEC_LINK_VISIBILITY_TIMEOUT");
+    await new Promise(resolve=>setTimeout(resolve,100));
+    rows=await store.readEntityLinksAsOf(new Date().toISOString(),p.publicationId);
+   }
+   assert.equal(rows.length,1);assert.equal(rows[0].identityStatus,"EXACT");assert.equal(rows[0].listingId,null);
    const before=new Date(Date.parse(String(rows[0].asKnownAt))-1).toISOString();assert.equal((await store.readEntityLinksAsOf(before,p.publicationId)).length,0);
    console.log("SEC_CANONICAL_ISSUER_LINK_LIVE",JSON.stringify({cik,publicationId:p.publicationId,accession:p.externalId,issuerId:rows[0].issuerId,linkId:linked.entityLinkRevisionId,scope:"ISSUER",database:"ISOLATED_CI",replayInserted:false}));
   }
