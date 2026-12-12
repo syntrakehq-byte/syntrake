@@ -4,7 +4,7 @@ import {normalizedIssuerName,screenNasdaqResearchUniverse,type NasdaqDirectory} 
 import {readOpenFigiEvidence} from "./openFigiEvidence";
 import {SEC_CATALOG_URL,type SecIssuerSnapshot} from "./secIssuerCatalog";
 export const OTHER_LISTED_URL="https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt";
-const header="ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|Nasdaq Symbol";
+const header="ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol";
 const time=z.iso.datetime({precision:3}),day=z.iso.date(),hash=z.string().regex(/^[a-f0-9]{64}$/),ticker=z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/);
 type OtherRow={actSymbol:string;securityName:string;exchange:string;cqsSymbol:string;etf:string;testIssue:string;nasdaqSymbol:string};
 export type OtherDirectory=Readonly<{sourceUri:typeof OTHER_LISTED_URL;observedAt:string;contentHash:string;rows:readonly OtherRow[]}>;
@@ -13,7 +13,7 @@ export function parseOtherListedDirectory(raw:string,observedAt:string):OtherDir
  if(Buffer.byteLength(raw)>8000000)throw Error("OTHER_DIRECTORY_TOO_LARGE");
  const lines=raw.trimEnd().split(/\r?\n/);
  if(lines.length<3||lines.length>40000||lines[0]!==header)throw Error("OTHER_DIRECTORY_SCHEMA_INVALID");
- const f=/^File Creation Time: ([0-9]{2})([0-9]{2})([0-9]{4})([0-9]{2}):([0-9]{2})\|{7}$/.exec(lines.at(-1)!);
+ const f=/^File Creation Time: ([0-9]{2})([0-9]{2})([0-9]{4})([0-9]{2}):([0-9]{2})\|{6}$/.exec(lines.at(-1)!);
  if(!f)throw Error("OTHER_DIRECTORY_FOOTER_INVALID");
  const [,m,d,y,h,min]=f, date=y+"-"+m+"-"+d;day.parse(date);
  const local=new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(observedAt));
@@ -52,7 +52,7 @@ export function screenNyseCommonStock(sec:SecIssuerSnapshot,dir:OtherDirectory,a
   if(matches.length!==1){rejected.AMBIGUOUS++;continue;}
   const r=matches[0];
   // Do not guess equivalence between CQS/ACT symbol conventions or share classes.
-  const common=/^(.*?)\s+(?:-\s+)?Common Stock$/i.exec(r.securityName);
+  const common=/^(.*?)\s+(?:-\s+)?Common Stock$/i.exec(r.securityName.trim());
   if(r.cqsSymbol!==s.ticker||r.nasdaqSymbol!==s.ticker||r.etf!=="N"||r.testIssue!=="N"||!common){rejected.OUTSIDE_SCOPE++;continue;}
   if(normalizedIssuerName(common[1])!==normalizedIssuerName(s.name)){rejected.NAME_MISMATCH++;continue;}
   candidates.push({ticker:s.ticker,cik:s.cik,issuerName:s.name,mic:"XNYS"});
