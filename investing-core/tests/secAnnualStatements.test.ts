@@ -265,3 +265,30 @@ test("reconcile exact original facts only, distinguish broader revenues and mach
  assert.equal(reconcileOriginalAnnualResearch(e,{...raw,cik:"0000789019"},observedAt).status,"UNAVAILABLE");
  assert.equal(reconcileOriginalAnnualResearch(e,{...raw,observedAt:"2026-12-05T00:00:00.000Z"},observedAt).status,"UNAVAILABLE");
 });
+
+test("annual capital reports debt aggregates and ROCE without certifying ROIC or summing overlapping financing claims",async()=>{
+ const {analyzeReportedAnnualCapital}=await import("../intelligence/reportedAnnualCapitalAnalysis");
+ const x=company(),g=x.facts["us-gaap"];
+ const enriched={...x,facts:{"us-gaap":{...g,
+  Assets:unit(fact(1000,undefined),fact(800,undefined,"2024-12-31")),
+  LiabilitiesCurrent:unit(fact(200,undefined),fact(200,undefined,"2024-12-31")),
+  Liabilities:unit(fact(600,undefined),fact(500,undefined,"2024-12-31")),
+  StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest:unit(fact(400,undefined),fact(300,undefined,"2024-12-31")),
+  DebtLongtermAndShorttermCombinedAmount:unit(fact(500,undefined)),
+  LongTermDebtCurrent:unit(fact(100,undefined)),LongTermDebtNoncurrent:unit(fact(300,undefined)),
+  FinanceLeaseLiabilityCurrent:unit(fact(10,undefined)),FinanceLeaseLiabilityNoncurrent:unit(fact(20,undefined))
+ }}};
+ const sub={...filings,sic:"3571",sicDescription:"Electronic Computers"};
+ const e=normalizeSecIssuerAnnualResearch(enriched,sub,mapping.cik,observedAt),ctx={cik:mapping.cik,accession:accn,asOf:observedAt};
+ const r=analyzeReportedAnnualCapital(e.current,e.annualCapitalResearch,e.industry,ctx);
+ assert.equal(r.status,"RESEARCH_ONLY");if(r.status!=="RESEARCH_ONLY")return;
+ assert.equal(r.metrics.returnOnCapitalEmployed,"0.285714");
+ assert.equal(r.metrics.reportedLongAndShortTermDebt,"500");assert.equal(r.metrics.reportedLongAndShortTermDebtLessCash,"200");assert.equal(r.metrics.reportedLongTermDebt,"400");assert.equal(r.metrics.reportedFinanceLeaseSubtotal,"30");
+ assert.equal(r.reviewedRoic,null);assert.equal(r.comprehensiveDebt,null);
+ const bank=normalizeSecIssuerAnnualResearch(enriched,{...sub,sic:"6022"},mapping.cik,observedAt);
+ assert.equal(analyzeReportedAnnualCapital(bank.current,bank.annualCapitalResearch,bank.industry,ctx).metrics?.returnOnCapitalEmployed,null);
+ assert.equal(analyzeReportedAnnualCapital(e.current,{...e.annualCapitalResearch,revisionId:"sha256:"+"f".repeat(64)},e.industry,ctx).status,"UNAVAILABLE");
+ const conflict=normalizeSecIssuerAnnualResearch({...enriched,facts:{"us-gaap":{...enriched.facts["us-gaap"],DebtLongtermAndShorttermCombinedAmount:unit(fact(300,undefined))}}},sub,mapping.cik,observedAt);
+ assert.equal(analyzeReportedAnnualCapital(conflict.current,conflict.annualCapitalResearch,conflict.industry,ctx).metrics?.reportedLongAndShortTermDebt,null);
+ assert.deepEqual(normalizeSecAnnualStatements(enriched,sub,mapping,observedAt).annualCapitalResearch,e.annualCapitalResearch);
+});
