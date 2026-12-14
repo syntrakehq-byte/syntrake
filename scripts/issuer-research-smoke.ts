@@ -1,3 +1,5 @@
+import {readOtherListedDirectory} from "../market-data-core/filteredCommonStockDiscovery";
+import {researchListedIssuerPage} from "../investing-core/intelligence/issuerResearch";
 import assert from "node:assert/strict";
 import {readSecIssuerCatalog} from "../market-data-core/secIssuerCatalog";
 import {readNasdaqDirectory,screenNasdaqResearchUniverse} from "../market-data-core/nasdaqResearchUniverse";
@@ -42,5 +44,22 @@ async function main(){
  for(const row of expanded.rows){assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);
   console.log("ADDITIONAL_ISSUER_RESEARCH_LIVE",JSON.stringify({ticker:row.ticker,cik:row.cik,status:row.status,identity:row.identityEvidence.reason,periodEnd:row.financials?.periodEnd??null,freeCashFlow:row.financials?.metrics.freeCashFlow.value??null,operatingMargin:row.financials?.metrics.operatingMargin.value??null,annualCapitalResearch:row.financials?.annualCapitalResearch??null,industry:row.financials?.industry??null,industryApplicability:row.financials?.industryApplicability??null,cashFlowFactEvidence:row.financials?.cashFlowFactEvidence??null,productiveAssetCashFlow:row.financials?.productiveAssetCashFlow??null}));}
 
+ const nyse=await readOtherListedDirectory();
+ const seen=new Set<string>();
+ let cursor:{snapshot:string;offset:number}|undefined;
+ for(let page=0;page<2;page++){
+  await new Promise(resolve=>setTimeout(resolve,2500));
+  const result=await researchListedIssuerPage(sec,directory,nyse,{asOf:new Date().toISOString(),userAgent,
+   approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],cursor});
+  assert.equal(result.rows.length,4);
+  for(const row of result.rows){
+   assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);
+   assert.ok(!seen.has(row.cik));seen.add(row.cik);
+   console.log("LISTED_RESEARCH_ROW",JSON.stringify({total:result.totalIssuers,mic:row.mic,ticker:row.ticker,
+    cik:row.cik,status:row.status,identity:row.identityEvidence.reason,period:row.financials?.periodEnd,
+    operatingMargin:row.financials?.metrics.operatingMargin.value,freeCashFlow:row.financials?.metrics.freeCashFlow.value}));
+  }
+  assert.ok(result.nextCursor);cursor=result.nextCursor;
+ }
 }
 main().catch(e=>{console.error("ISSUER_RESEARCH_LIVE_FAILED",e instanceof Error?e.message:"UNKNOWN");process.exitCode=1;});

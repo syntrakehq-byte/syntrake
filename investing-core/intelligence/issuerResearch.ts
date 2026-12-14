@@ -1,3 +1,4 @@
+import {planIssuerPage} from "./issuerQueue";
 import {z} from "zod";
 import {screenNasdaqResearchUniverse,type NasdaqDirectory} from "../../market-data-core/nasdaqResearchUniverse";
 import {readOpenFigiEvidence} from "../../market-data-core/openFigiEvidence";
@@ -89,4 +90,22 @@ async function researchScreenedIssuerBatch(sec:SecIssuerSnapshot,candidates:read
  }
  return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows,
   nextCursor:!explicit&&remaining.length>batch.length?batch.at(-1)!.ticker:null};
+}
+
+/** Re-screen both markets before resuming. Never advance on a transport error.
+ * A returned unavailable row is an explicit research result, not a price. */
+export async function researchListedIssuerPage(sec:SecIssuerSnapshot,nasdaq:NasdaqDirectory,nyse:OtherDirectory,
+ options:Omit<ResearchOptions,"tickers"|"limit"|"afterTicker">&{cursor?:{snapshot:string;offset:number}}){
+ const a=screenNasdaqResearchUniverse(sec,nasdaq,options.asOf);
+ const b=screenNyseCommonStock(sec,nyse,options.asOf);
+ const page=planIssuerPage(a.candidates,b.candidates,[sec.contentHash,nasdaq.contentHash,nyse.contentHash],options.cursor);
+ const rows=[];
+ for(let start=0;start<page.items.length;start+=2){
+  if(start)await new Promise(resolve=>setTimeout(resolve,2200));
+  const part=await researchScreenedIssuerBatch(sec,page.items.slice(start,start+2),
+    {...options,tickers:undefined,afterTicker:undefined,limit:2});
+  rows.push(...part.rows);
+ }
+ return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows,
+  snapshot:page.snapshot,totalIssuers:page.total,nextCursor:page.next};
 }
