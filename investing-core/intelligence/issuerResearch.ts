@@ -103,7 +103,7 @@ export async function researchListedIssuerPage(sec:SecIssuerSnapshot,nasdaq:Nasd
  for(let start=0;start<page.items.length;start+=2){
   if(start)await new Promise(resolve=>setTimeout(resolve,2200));
   const part=await researchScreenedIssuerBatch(sec,page.items.slice(start,start+2),
-    {...options,tickers:undefined,afterTicker:undefined,limit:2});
+    {...options,limit:2});
   rows.push(...part.rows);
  }
  return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows,
