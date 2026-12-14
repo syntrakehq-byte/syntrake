@@ -5,22 +5,15 @@ import {readOpenFigiEvidence} from "../../market-data-core/openFigiEvidence";
 import {screenNyseCommonStock,type OtherDirectory} from "../../market-data-core/filteredCommonStockDiscovery";
 import type {SecIssuerSnapshot} from "../../market-data-core/secIssuerCatalog";
 import {readSecIssuerAnnualResearch,SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
-import {calculateAnnualMetrics,calculateAnnualSupplementMetrics,calculateCapitalEfficiencyMetrics,isCurrentAnnualPeriod,calculateReportedProductiveAssetCashFlow} from "./fundamentalAnalysis";
+import {calculateAnnualSupplementMetrics,calculateCapitalEfficiencyMetrics,isCurrentAnnualPeriod,calculateReportedProductiveAssetCashFlow} from "./fundamentalAnalysis";
 import {analyzeProjectionHistory} from "./projectionHistory";
-import {reconcileOriginalAnnualResearch} from "./originalAnnualReconciliation";
+import {assessAnnualResearch} from "./annualResearchAssessment";
 import {analyzeReportedAnnualCapital} from "./reportedAnnualCapitalAnalysis";
 import {assessIndustryMetricApplicability} from "./industryMetricApplicability";
 import {reconcileCapitalNoteEvidence} from "./capitalNoteEvidence";
 
 const time=z.iso.datetime({precision:3});
 const token=z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/);
-type Metrics=ReturnType<typeof calculateAnnualMetrics>;
-/** Explicit research classification, not a quality score, ranking, or investment eligibility.
- * Current annual evidence is not sufficient to price or allocate a security. */
-function classify(metrics:Metrics){
- const required=[metrics.operatingMargin,metrics.netMargin,metrics.freeCashFlow,metrics.freeCashFlowMargin,metrics.currentRatio,metrics.revenueGrowth];
- return required.every(m=>m.value!==null)?"RESEARCH_METRICS_AVAILABLE" as const:"RESEARCH_METRICS_PARTIAL" as const;
-}
 /** Reuse source-specific pre-screen, FIGI and annual statement adapters. No fake issuer
  * UUID, no Market quote, no broker, no persistence, no recommendation. Sequential
  * batch of at most two issuers, one FIGI request and at most four SEC requests.
@@ -70,18 +63,18 @@ async function researchScreenedIssuerBatch(sec:SecIssuerSnapshot,candidates:read
     if(e.observedAt<identity.observedAt||Date.parse(e.observedAt)-Date.parse(options.asOf)>300000||!isCurrentAnnualPeriod(e.current.periodEnd,e.observedAt)){
       rows.push({...base,status:"FINANCIAL_EVIDENCE_STALE" as const,financials:null});continue;
     }
-    const metrics=calculateAnnualMetrics(e.current,e.prior);
+
     const supplementaryMetrics=calculateAnnualSupplementMetrics(e.current,e.prior,e.supplement.current,e.supplement.prior);
     const capitalEfficiencyMetrics=calculateCapitalEfficiencyMetrics(e.current,e.prior,e.capitalEfficiency.current,e.capitalEfficiency.prior,e.supplement.current);
     const productiveAssetCashFlow=calculateReportedProductiveAssetCashFlow(e.current,e.cashFlowFactEvidence,{cik:e.cik,accession:e.accession,asOf:e.observedAt});
-    let originalReconciliation:ReturnType<typeof reconcileOriginalAnnualResearch>|null=null;
-    if(options.originalAnnualReader&&[e.current.revenue,e.current.operatingIncome,e.current.operatingCashFlow,e.current.capexOutflow].some(x=>x===null)){
-     try{const raw=await options.originalAnnualReader(e.cik);const cutoff=(options.clock??(()=>new Date()))().toISOString();
-      if(Date.parse(cutoff)-Date.parse(options.asOf)<=300000)originalReconciliation=reconcileOriginalAnnualResearch(e,raw,cutoff);
-     }catch{/* Original evidence unavailable; retain the independently validated API result. */}
+    const assessmentResult=await assessAnnualResearch(e,options);
+    const {metrics,assessment,status,originalReconciliation,apiMetrics}=assessmentResult;
+    if(!metrics){
+      rows.push({...base,status:"RESEARCH_EVIDENCE_CONFLICT" as const,assessment,financials:null});
+      continue;
     }
-    rows.push({...base,status:classify(metrics),financials:{scope:e.scope,reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
-     observedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,metrics,originalReconciliation,annualCapitalResearch:analyzeReportedAnnualCapital(e.current,e.annualCapitalResearch,e.industry,{cik:e.cik,accession:e.accession,asOf:e.observedAt}),industry:e.industry,industryApplicability:assessIndustryMetricApplicability(e.industry,{cik:e.cik,asOf:e.observedAt}),cashFlowFactEvidence:e.cashFlowFactEvidence,productiveAssetCashFlow,supplementaryMetrics,supplementRevisionId:e.supplement.revisionId,capitalEfficiencyMetrics,capitalEfficiencyRevisionId:e.capitalEfficiency.revisionId,capitalInventory:e.capital,capitalNoteReconciliation:reconcileCapitalNoteEvidence(e.capital),projectionHistory:analyzeProjectionHistory(e.projectionHistory,e.observedAt),
+    rows.push({...base,status,assessment,financials:{scope:e.scope,reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
+     observedAt:assessment.observedAt,apiObservedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,apiMetrics,metrics,originalReconciliation,annualCapitalResearch:analyzeReportedAnnualCapital(e.current,e.annualCapitalResearch,e.industry,{cik:e.cik,accession:e.accession,asOf:e.observedAt}),industry:e.industry,industryApplicability:assessIndustryMetricApplicability(e.industry,{cik:e.cik,asOf:e.observedAt}),cashFlowFactEvidence:e.cashFlowFactEvidence,productiveAssetCashFlow,supplementaryMetrics,supplementRevisionId:e.supplement.revisionId,capitalEfficiencyMetrics,capitalEfficiencyRevisionId:e.capitalEfficiency.revisionId,capitalInventory:e.capital,capitalNoteReconciliation:reconcileCapitalNoteEvidence(e.capital),projectionHistory:analyzeProjectionHistory(e.projectionHistory,e.observedAt),
       valuationReadiness:{status:"BLOCKED" as const,blockers:["CANONICAL_INSTRUMENT_AND_LISTING","APPROVED_CANONICAL_MARKET_QUOTE","REVIEWED_FCFF_ASSUMPTIONS",...(e.capital?e.capital.missingReview:["CURRENT_CAPITAL_EVIDENCE_UNAVAILABLE"])]}}});
    }catch{
     rows.push({...base,status:"FINANCIAL_EVIDENCE_UNAVAILABLE" as const,financials:null});
@@ -107,5 +100,10 @@ export async function researchListedIssuerPage(sec:SecIssuerSnapshot,nasdaq:Nasd
   rows.push(...part.rows);
  }
  return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows,
-  snapshot:page.snapshot,totalIssuers:page.total,nextCursor:page.next};
+  snapshot:page.snapshot,totalIssuers:page.total,nextCursor:page.next,
+  coverage:{processed:rows.length,complete:rows.filter(r=>r.status==="RESEARCH_METRICS_AVAILABLE").length,
+    partial:rows.filter(r=>r.status==="RESEARCH_METRICS_PARTIAL").length,
+    blocked:rows.filter(r=>!r.financials).length,
+    retry:rows.filter(r=>r.status==="FINANCIAL_EVIDENCE_UNAVAILABLE"||
+      ("assessment" in r&&["DOCUMENT_UNAVAILABLE","OUTSIDE_RESEARCH_WINDOW"].includes(r.assessment.review))).map(r=>r.cik)}};
 }

@@ -257,6 +257,26 @@ test("reconcile exact original facts only, distinguish broader revenues and mach
  const e=normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":rest}},filings,mapping.cik,observedAt);
  const reported=(tag:string,value:string)=>({namespace:"http://fasb.org/us-gaap/2025",tag,scope:"STANDARD_FACT",status:"REPORTED",value});
  const raw={cik:mapping.cik,accession:accn,acceptedAt:e.filingAcceptedAt,sourceUri:"https://www.sec.gov/Archives/edgar/data/320193/"+accn.replaceAll("-","")+"/fixture_htm.xml",contentHash:"a".repeat(64),observedAt,authority:"NONE",canonicalPromotion:false,periodStart:e.current.periodStart,periodEnd:e.current.periodEnd,rows:[reported("NetCashProvidedByUsedInOperatingActivities","300"),reported("OperatingIncomeLoss","200"),reported("RevenueFromContractWithCustomerExcludingAssessedTax","1000"),reported("RevenueFromContractWithCustomerIncludingAssessedTax","1200"),reported("PaymentsToAcquireMachineryAndEquipment","150")]};
+ const {assessAnnualResearch}=await import("../intelligence/annualResearchAssessment");
+ const options={asOf:observedAt,clock:()=>new Date(observedAt),originalAnnualReader:async()=>raw};
+ const review=await assessAnnualResearch(e,options);
+ assert.equal(review.assessment.review,"RECONCILED");
+ assert.equal(review.apiMetrics.operatingMargin.value,null);
+ assert.equal(review.metrics?.operatingMargin.value,"0.200000");
+ assert.deepEqual(review.assessment.recovered,["operatingMargin"]);
+ assert.equal(review.metrics?.freeCashFlow.value,null);
+ assert.equal(review.assessment.revisionId,(await assessAnnualResearch(e,options)).assessment.revisionId);
+ const contradiction=await assessAnnualResearch(e,{...options,originalAnnualReader:async()=>({...raw,
+   rows:raw.rows.map(f=>f.tag==="NetCashProvidedByUsedInOperatingActivities"?{...f,value:"301"}:f)})});
+ assert.equal(contradiction.status,"RESEARCH_EVIDENCE_CONFLICT");
+ assert.equal(contradiction.metrics,null);
+ const expired=await assessAnnualResearch(e,{...options,clock:()=>new Date(Date.parse(observedAt)+300001)});
+ assert.equal(expired.assessment.review,"OUTSIDE_RESEARCH_WINDOW");
+ assert.equal(expired.metrics?.operatingMargin.value,null);
+ const unavailable=await assessAnnualResearch(e,{...options,originalAnnualReader:async()=>{throw Error("DO_NOT_LOG");}});
+ assert.equal(unavailable.assessment.review,"DOCUMENT_UNAVAILABLE");
+ assert.deepEqual(unavailable.metrics,review.apiMetrics);
+ assert.equal(JSON.stringify(unavailable).includes("DO_NOT_LOG"),false);
  const r=reconcileOriginalAnnualResearch(e,raw,observedAt);
  assert.equal(r.status,"RESEARCH_ONLY");if(r.status!=="RESEARCH_ONLY")return;
  assert.deepEqual(r.recoveredFields,["operatingIncome"]);assert.equal(r.metrics.operatingMargin.value,"0.200000");assert.equal(r.metrics.freeCashFlow.value,null);
