@@ -63,7 +63,7 @@ async function main(): Promise<void> {
     const ids = (process.env.NEWS_MANUAL_REFRESH_USER_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean);
     assert.equal(ids.length, 1, "NEWS_PRODUCTION_OPERATOR_ALLOWLIST_REQUIRED");
     for (let pass = 0; pass < 4; pass++) {
-      const result = await refreshPersistedSiteNews(ids[0]);
+      const result = await refreshPersistedSiteNews(ids[0], "SITE", true);
       assert.notEqual(result.status, "UNAVAILABLE", "NEWS_PRODUCTION_COLLECTION_UNAVAILABLE");
       console.log("NEWS_PRODUCTION_COLLECTION_RECEIPT", { pass, status: result.status, sources: result.sources });
       const health = await readEngineNewsHealthV1("INVESTING");

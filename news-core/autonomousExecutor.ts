@@ -10,6 +10,7 @@ export type NewsExecutorOptions = Readonly<{
   collectionScopeKey?: string; heartbeatIntervalMs?: number; fetchTimeoutMs?: number; fetchImpl?: typeof fetch; now?: Date; signal?: AbortSignal;
   onExecutionError?: (error: unknown) => void;
   factualPipeline?: NewsFactualPipelineV1;
+  previewSecBatch?: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
   factualPublicationIds?: readonly string[];
   globalSources?: readonly GlobalNewsRegistryEntry[];
   globalRetrieve?: (source: GlobalNewsRegistryEntry, signal?: AbortSignal) => Promise<readonly import("./globalNewsAdapter").GlobalNewsItem[]>;
@@ -36,6 +37,18 @@ async function runTarget(store: PostgresNewsStore, target: ClaimedTarget, option
   const checkpoint = await store.getCheckpoint(target.collectionScopeKey);
   const result = await fetchSecFilings({ cik: target.entityKey, userAgent: options.secUserAgent, cursor: checkpoint?.cursor, fetchImpl: options.fetchImpl, now: options.now, signal });
   if (signal.aborted) throw new Error("NEWS_EXECUTION_CANCELLED");
+  if (options.previewSecBatch) {
+    if (process.env.VERCEL_ENV !== "preview") throw Error("SEC_PREVIEW_ONLY");
+    const ids = result.publications.map(p=>p.publicationId);
+    const committedIds = await options.previewSecBatch(ids);
+    const missing = ids.filter(id=>!committedIds.has(id));
+    // Keep the original cursor until the entire fetched window is durable.
+    if (missing.length > 4) result.nextCursor = checkpoint?.cursor ?? null;
+    const batch = new Set(missing.slice(0,4));
+    result.publications = result.publications.filter(p=>batch.has(p.publicationId));
+    result.observations = result.observations.filter(o=>batch.has(o.publicationId));
+    if (signal.aborted) throw Error("NEWS_EXECUTION_CANCELLED");
+  }
   const observedAt = (options.now ?? new Date()).toISOString();
   const committed = await store.ingest({
     publications: result.publications, observations: result.observations,
@@ -153,3 +166,4 @@ export async function registerGlobalTarget(store: PostgresNewsStore, source: Glo
   await store.upsertTarget({ collectionScopeKey: source.checkpointScope, sourceId: source.sourceId, providerKey: globalProviderKey(source.sourceType), entityKey: source.publisherId, parameters: { endpoint: source.endpoint, sourceType: source.sourceType, rightsPolicyId: source.rightsPolicyId, minIntervalSeconds: source.updatePolicy.minIntervalSeconds } });
   return source.checkpointScope;
 }
+
