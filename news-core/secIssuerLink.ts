@@ -17,13 +17,16 @@ const unavailable=(reason:string)=>({status:"UNAVAILABLE" as const,reason,author
  * never a specific listing, holding, confirmation status or materiality. */
 export function resolveSecFilingIssuer(input:{
  publication:NewsPublication;observation:NewsProviderObservation;revision:NewsPublicationRevision;
- registry:readonly CanonicalIdentity[];approvedRegistryPolicyIds:readonly string[];asOf:string;
+ revisionNo?:number;registry:readonly CanonicalIdentity[];approvedRegistryPolicyIds:readonly string[];asOf:string;
 }){
  try{
  const at=t.parse(input.asOf),{publication:p,observation:o,revision:r}=input;
  if(Date.parse(at)>Date.now()||p.sourceId!=="sec-edgar"||o.providerKey!=="sec"||o.publisherKey!=="sec-edgar"||
-    p.publicationId!==o.publicationId||r.publicationId!==p.publicationId||r.revisionNo!==1||
-    r.publicationRevisionId!==p.publicationId+":revision:1"||r.sourceDocumentRef!==p.originalUrl||
+    p.publicationId!==o.publicationId||r.publicationId!==p.publicationId||r.revisionNo!==(input.revisionNo??1)||
+    !Number.isSafeInteger(r.revisionNo)||r.revisionNo<1||
+    (r.revisionNo>1&&(!/^[a-f0-9]{64}$/.test(r.contentFingerprint??"")||
+      r.supersedesRevisionId!==p.publicationId+":revision:"+(r.revisionNo-1)))||
+    r.publicationRevisionId!==p.publicationId+":revision:"+r.revisionNo||r.sourceDocumentRef!==p.originalUrl||
     r.form!==p.form||r.title!==p.title||r.publishedAt!==p.publishedAt||r.qualityFlags.length||!r.asKnownAt||!r.ingestedAt)
    return unavailable("SEC_PUBLICATION_PROVENANCE_MISMATCH");
  const dates=[p.firstSeenAt,o.observedAt,o.retrievedAt,r.asKnownAt,r.ingestedAt];
@@ -73,10 +76,11 @@ export function resolveSecFilingIssuer(input:{
  * supply the ORIGINAL committed ingestion observation, not a later replay. */
 export async function persistSecFilingIssuerLink(store:Pick<PostgresNewsStore,"readPublicationRevisionById"|"ingestEntityResolution">,
  input:Omit<Parameters<typeof resolveSecFilingIssuer>[0],"revision">){
- const revision=await store.readPublicationRevisionById(input.publication.publicationId+":revision:1");
+ const revision=await store.readPublicationRevisionById(input.publication.publicationId+":revision:"+(input.revisionNo??1));
  if(!revision)return unavailable("SEC_PUBLICATION_NOT_COMMITTED");
  const result=resolveSecFilingIssuer({...input,revision});
  if(result.status!=="EXACT_ISSUER")return result;
  const persisted=await store.ingestEntityResolution(revision.publicationRevisionId,result.resolution);
  return {...result,...persisted};
 }
+

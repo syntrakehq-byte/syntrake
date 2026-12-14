@@ -1,6 +1,9 @@
+import { pendingSecFilings, refreshReviewedFilings } from "./secRefresh";
+import { isReviewedRegistryReaderReady, makeReviewedRegistryPool, readReviewedPreviewRegistry } from "../market-data-core/readReviewedPreviewRegistry";
+import { prepareReviewedPreviewRegistry, PREVIEW_REGISTRY_POLICIES } from "../market-data-core/reviewedPreviewRegistry";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import { drainFactualBacklog, registerGlobalTarget, runNewsExecutorOnce } from "./autonomousExecutor";
+import { registerSecTarget, drainFactualBacklog, registerGlobalTarget, runNewsExecutorOnce } from "./autonomousExecutor";
 import { resolveDailyNewsSourcesV1 } from "./globalNewsOfficialSources";
 import type { GlobalNewsRegistryEntry } from "./globalNewsRegistry";
 import { NewsFactualPipelineV1 } from "./factualPipeline";
@@ -11,6 +14,8 @@ export type ManualSourceResult = Readonly<{
   sourceId: string;
   status: "COLLECTED" | "NOT_DUE_OR_BUSY" | "ERROR" | "DEADLINE";
   inserted: number;
+  linked?: number;
+  pendingLinks?: boolean;
 }>;
 export type ManualNewsRefreshResult = Readonly<{
   status: "COMPLETED" | "PARTIAL" | "UNAVAILABLE";
@@ -187,12 +192,38 @@ export async function refreshPersistedSiteNews(userId: string, mode: "SITE" | "P
       (successOrder.get(left.sourceId) ?? -1) - (successOrder.get(right.sourceId) ?? -1));
     const collectionDeadline = AbortSignal.any([deadline, AbortSignal.timeout(36_000)]);
     return await collectThenProcessFacts(
-      () => runManualSourceBatch(sources, async source => {
+      async ():Promise<ManualNewsRefreshResult> => {
+        const globalBatch = runManualSourceBatch(sources, async source => {
         await registerGlobalTarget(store, source);
         if (collectionDeadline.aborted) throw new Error("NEWS_MANUAL_DEADLINE");
         return await runNewsExecutorOnce({ store, workerId, secUserAgent, collectionScopeKey: source.checkpointScope,
           globalSources: [source], signal: collectionDeadline, leaseSeconds: 60, fetchTimeoutMs: 30_000 });
-      }, collectionDeadline),
+        }, collectionDeadline);
+        if (process.env.VERCEL_ENV !== "preview") return globalBatch;
+        let sec:ManualSourceResult = {sourceId:"sec-edgar",status:"ERROR",inserted:0};
+        try {
+          if (!isReviewedRegistryReaderReady(process.env)) throw Error("SEC_REGISTRY_NOT_APPROVED");
+          const reader = makeReviewedRegistryPool(process.env);
+          const raw = await readReviewedPreviewRegistry(reader,process.env).finally(()=>reader.end());
+          const now = new Date().toISOString();
+          const registry = prepareReviewedPreviewRegistry(raw,now,now).flatMap(x=>x.registry);
+          const result = await refreshReviewedFilings({
+            registry, policies:PREVIEW_REGISTRY_POLICIES, writer:store, signal:collectionDeadline,
+            pending:cik=>pendingSecFilings(pool,cik),
+            poll:async cik=>{
+              const collectionScopeKey=await registerSecTarget(store,cik);
+              return runNewsExecutorOnce({store,workerId,secUserAgent,collectionScopeKey,
+                signal:collectionDeadline,leaseSeconds:60,fetchTimeoutMs:12000});
+            },
+          });
+          sec={sourceId:"sec-edgar",inserted:result.inserted,linked:result.linked,pendingLinks:result.partial,
+            status:collectionDeadline.aborted?"DEADLINE":result.partial&&!result.claimed?"ERROR":
+              result.claimed?"COLLECTED":"NOT_DUE_OR_BUSY"};
+        } catch { console.warn("[NEWS_MANUAL] SEC refresh unavailable"); }
+        const global = await globalBatch;
+        return {sources:[...global.sources,sec],status:sec.pendingLinks||sec.status==="ERROR"||
+          sec.status==="DEADLINE"?"PARTIAL":global.status};
+      },
       async () => {
         if (deadline.aborted) return;
         const outcomes = await drainFactualBacklog(store, factualPipeline, { store, workerId, secUserAgent, leaseSeconds: 60 }, deadline);
@@ -207,3 +238,4 @@ export async function refreshPersistedSiteNews(userId: string, mode: "SITE" | "P
     await store.close();
   }
 }
+
