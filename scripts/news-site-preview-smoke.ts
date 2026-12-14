@@ -81,6 +81,19 @@ async function main(): Promise<void> {
   assert.ok(rows.length, "NEWS_PREVIEW_N5_EMPTY");
   console.log("NEWS_PREVIEW_N5_READ_PASS", { publications: rows.length, sourcesWithResults: new Set(rows.map(row => row.sourceId)).size });
 
+  const secPin = process.env.NEWS_SEC_PREVIEW_TEST_SHA;
+  if (!production && secPin && /^[a-f0-9]{40}$/.test(secPin) &&
+      secPin === process.env.VERCEL_GIT_COMMIT_SHA &&
+      secPin === process.env.SYNTRAKE_REGISTRY_READER_APPROVED_SHA &&
+      process.env.VERCEL_GIT_COMMIT_REF === "fix/investing-consolidation-20261206" &&
+      process.env.SYNTRAKE_REGISTRY_PREVIEW_PROJECT_REF === "gehlmcjctcfdbtzlyswm") {
+    const ids = (process.env.NEWS_MANUAL_REFRESH_USER_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean);
+    assert.equal(ids.length, 1, "NEWS_PREVIEW_OPERATOR_ALLOWLIST_REQUIRED");
+    const result = await refreshPersistedSiteNews(ids[0]);
+    const sec = result.sources.find(source => source.sourceId === "sec-edgar");
+    console.log("NEWS_SEC_PREVIEW_RECEIPT", JSON.stringify(sec ?? {status:result.status}));
+    assert.ok(sec && sec.status !== "ERROR" && sec.status !== "DEADLINE", "NEWS_SEC_COLLECTION_UNPROVEN");
+  }
   const pin = process.env.NEWS_PREVIEW_ACCEPTANCE_REFRESH_SHA;
   if (!production && pin && /^[a-f0-9]{40}$/.test(pin) && pin === process.env.VERCEL_GIT_COMMIT_SHA) {
     const ids = (process.env.NEWS_MANUAL_REFRESH_USER_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean);
