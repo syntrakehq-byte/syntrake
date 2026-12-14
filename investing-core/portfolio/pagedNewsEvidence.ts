@@ -112,3 +112,47 @@ export async function collectCanonicalAssetNewsV1(api:Api,auth:NewsServiceAuthV1
   identityEvidenceIds:resolved.evidenceIds,publicationRevisionIds:[...ids],linkedFacts:linked,queryComplete:complete,
   scope:"EXACT_PERSISTED_PUBLICATION_LINKS_ONLY" as const,materiality:null,financialImpact:null,globalCoverageProven:false};
 }
+
+
+type PositionIdentity=Omit<Parameters<typeof collectCanonicalAssetNewsV1>[2],"asOf">;
+/** One server-resolved account snapshot. Share global event pages and evidence
+ * only within this call. Publication filters remain specific to each position. */
+export async function collectPortfolioNewsV1(api:Api,auth:NewsServiceAuthV1,input:{
+ asOf:string;positions:readonly PositionIdentity[];
+}){
+ const {asOf,positions}=input;
+ validateCutoff(asOf);
+ if(!Array.isArray(positions)||positions.length===0||positions.length>20)
+  throw Error("PORTFOLIO_NEWS_POSITION_LIMIT");
+ const pages=new Map<string,ReturnType<Api["events"]>>();
+ const evidence=new Map<string,ReturnType<Api["evidence"]>>();
+ const shared:Api={
+  search:(a,q)=>api.search(a,q),
+  events(a,q){
+   const key=JSON.stringify(q);
+   const cached=pages.get(key);
+   if(cached)return cached;
+   const pending=api.events(a,q);pages.set(key,pending);return pending;
+  },
+  evidence(a,q){
+   const cached=evidence.get(q.eventId);
+   if(cached)return cached;
+   const pending=api.evidence(a,q);evidence.set(q.eventId,pending);return pending;
+  }
+ };
+ const results:Awaited<ReturnType<typeof collectCanonicalAssetNewsV1>>[]=[];
+ const facts=new Map<string,Set<number>>();
+ for(const [index,position] of positions.entries()){
+  const row=await collectCanonicalAssetNewsV1(shared,auth,{...position,asOf});
+  results.push(row);
+  if(row.linkedFacts)for(const link of row.linkedFacts){
+   const id=link.fact.factRevisionId;
+   const indices=facts.get(id)??new Set<number>();
+   indices.add(index);facts.set(id,indices);
+  }
+ }
+ const status=results.every(r=>r.status==="AVAILABLE")?"AVAILABLE" as const:
+  results.every(r=>r.status==="UNAVAILABLE")?"UNAVAILABLE" as const:"PARTIAL" as const;
+ return {asOf,status,positions:results,authority:"NONE" as const,globalCoverageProven:false,
+  linkedRevisions:Array.from(facts,([factRevisionId,indices])=>({factRevisionId,positionIndices:[...indices]}))};
+}

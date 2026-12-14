@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {collectInvestingNewsV1,collectCanonicalAssetNewsV1} from "../portfolio/pagedNewsEvidence";
+import {collectPortfolioNewsV1,collectInvestingNewsV1,collectCanonicalAssetNewsV1} from "../portfolio/pagedNewsEvidence";
 import type {GlobalNewsApiV1,GlobalNewsPublicationV1,GlobalNewsEnvelopeV1} from "../../news-core/globalNewsApi";
 import type {NewsServiceAuthV1} from "../../news-core/n5Api";
 import {prepareReviewedPreviewRegistry} from "../../market-data-core/reviewedPreviewRegistry";
@@ -38,4 +38,25 @@ test("canonical asset uses exact persisted publication filters and matches facts
  assert.equal(r.status,"AVAILABLE");if(!("linkedFacts" in r))throw Error("expected linked facts");
  assert.deepEqual(r.linkedFacts.map(x=>x.classification),["CONFIRMED","REPORTED_OR_DISPUTED","INACTIVE"]);assert.equal(r.materiality,null);assert.equal(r.globalCoverageProven,false);
  const bad=await collectCanonicalAssetNewsV1(api,auth,{...p,registry:[],asOf});assert.equal(bad.status,"UNAVAILABLE");assert.equal(calls,1);
+});
+
+
+test("portfolio shares evidence within a snapshot and preserves exact position links",async()=>{
+ const raw=JSON.parse(readFileSync("docs/investing/evidence/preview-registry-readback-20261206.json","utf8"));
+ const positions=prepareReviewedPreviewRegistry(raw,asOf,asOf);
+ assert.equal(positions.length,2);
+ let reads=0,events=0;
+ const api:Api={
+  async search(_a,q){return page([pub(q?.filters?.entityIds?.includes(positions[0].registry[0].issuerRef!)?1:2)]);},
+  async events(){events++;return page([fact(1),fact(2)]);},
+  async evidence(_a,q){reads++;return page((q.eventId==="f1"?[1,2]:[2]).map(n=>({
+   factRevisionId:"fr"+q.eventId.slice(1),publicationRevisionId:"r"+n,evidenceId:q.eventId+"e"+n,asKnownAt:asOf})));},
+ };
+ const r=await collectPortfolioNewsV1(api,auth,{positions,asOf});
+ assert.equal(r.status,"AVAILABLE");assert.equal(events,1);assert.equal(reads,2);
+ assert.deepEqual(r.linkedRevisions,[{factRevisionId:"fr1",positionIndices:[0,1]},{factRevisionId:"fr2",positionIndices:[1]}]);
+ const partial=await collectPortfolioNewsV1(api,auth,{positions:[positions[0],{...positions[1],registry:[]}],asOf});
+ assert.equal(events,2);assert.equal(reads,4);assert.equal(partial.status,"PARTIAL");
+ assert.deepEqual(partial.linkedRevisions,[{factRevisionId:"fr1",positionIndices:[0]}]);
+ await assert.rejects(collectPortfolioNewsV1(api,auth,{positions:Array(21).fill(positions[0]),asOf}),/POSITION_LIMIT/);
 });
