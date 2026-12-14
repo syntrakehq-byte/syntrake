@@ -63,7 +63,7 @@ async function main(): Promise<void> {
     const ids = (process.env.NEWS_MANUAL_REFRESH_USER_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean);
     assert.equal(ids.length, 1, "NEWS_PRODUCTION_OPERATOR_ALLOWLIST_REQUIRED");
     for (let pass = 0; pass < 4; pass++) {
-      const result = await refreshPersistedSiteNews(ids[0], "SITE", true);
+      const result = await refreshPersistedSiteNews(ids[0]);
       assert.notEqual(result.status, "UNAVAILABLE", "NEWS_PRODUCTION_COLLECTION_UNAVAILABLE");
       console.log("NEWS_PRODUCTION_COLLECTION_RECEIPT", { pass, status: result.status, sources: result.sources });
       const health = await readEngineNewsHealthV1("INVESTING");
@@ -89,9 +89,13 @@ async function main(): Promise<void> {
       process.env.SYNTRAKE_REGISTRY_PREVIEW_PROJECT_REF === "gehlmcjctcfdbtzlyswm") {
     const ids = (process.env.NEWS_MANUAL_REFRESH_USER_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean);
     assert.equal(ids.length, 1, "NEWS_PREVIEW_OPERATOR_ALLOWLIST_REQUIRED");
-    const result = await refreshPersistedSiteNews(ids[0]);
+    const result = await refreshPersistedSiteNews(ids[0], "SITE", true);
     const sec = result.sources.find(source => source.sourceId === "sec-edgar");
     console.log("NEWS_SEC_PREVIEW_RECEIPT", JSON.stringify(sec ?? {status:result.status}));
+    const readback=await readInvestingNewsV1({asOf:new Date().toISOString(),publications:{sort:"RECENT",limit:10,filters:{sourceIds:["sec-edgar"]}},events:{limit:1}});
+    const filings=readback.publications.news.data.filter(p=>p.sourceId==="sec-edgar");
+    console.log("NEWS_SEC_INVESTING_READBACK",filings.length);
+    assert.ok(filings.length>0,"NEWS_SEC_INVESTING_READ_UNPROVEN");
     assert.ok(sec && sec.status !== "ERROR" && sec.status !== "DEADLINE", "NEWS_SEC_COLLECTION_UNPROVEN");
   }
   const pin = process.env.NEWS_PREVIEW_ACCEPTANCE_REFRESH_SHA;

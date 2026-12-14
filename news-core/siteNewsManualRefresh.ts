@@ -243,7 +243,14 @@ export async function refreshPersistedSiteNews(userId: string, mode: "SITE" | "P
       },
       async () => {
         if (deadline.aborted) return;
-        const outcomes = await drainFactualBacklog(store, factualPipeline, { store, workerId, secUserAgent, leaseSeconds: 60 }, deadline);
+        const selected = secTest ? (await pool.query<{publication_id:string}>(`
+          select p.publication_id from news_core.publications p join news_core.factual_pipeline_backlog b using(publication_id)
+          where p.source_id='sec-edgar' and b.state='PENDING' and b.next_attempt_at<=clock_timestamp()
+          and p.visibility_state='COMMITTED' and p.as_known_at<=clock_timestamp()
+          order by (p.form='8-K') desc,p.first_seen_at desc,p.external_id desc limit 5`)).rows.map(x=>x.publication_id) : undefined;
+        if(selected && !selected.length)return;
+        const outcomes = await drainFactualBacklog(store, factualPipeline, { store, workerId, secUserAgent, leaseSeconds: 60, factualPublicationIds:selected }, deadline);
+        if(secTest)console.log("NEWS_SEC_FACTUAL",JSON.stringify(outcomes.map(x=>[x.status,/^[A-Z0-9_]+$/.test(x.reason)?x.reason:"OTHER"])));
         console.log("[NEWS_MANUAL] factual batch", { persisted: outcomes.filter(x => x.status === "PERSISTED").length,
           refused: outcomes.filter(x => x.status === "REFUSED").length, retryable: outcomes.filter(x => x.status === "FAILED_RETRYABLE").length });
       },
