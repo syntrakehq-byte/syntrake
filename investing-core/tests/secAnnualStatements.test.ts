@@ -312,3 +312,42 @@ test("annual capital reports debt aggregates and ROCE without certifying ROIC or
  assert.equal(analyzeReportedAnnualCapital(conflict.current,conflict.annualCapitalResearch,conflict.industry,ctx).metrics?.reportedLongAndShortTermDebt,null);
  assert.deepEqual(normalizeSecAnnualStatements(enriched,sub,mapping,observedAt).annualCapitalResearch,e.annualCapitalResearch);
 });
+
+
+test("SIC routes reported facts without confusing missing data, zero, conflict or different periods",async()=>{
+ const {assessSectorResearch}=await import("../intelligence/sectorResearch");
+ const raw=company();
+ const make=(sic:string,rd=unit(fact(80,"2025-01-01")))=>{
+  const facts={...raw.facts["us-gaap"],Assets:unit(fact(2000,undefined)),
+    ResearchAndDevelopmentExpense:rd,
+    OperatingLeaseCost:unit(fact(20,"2025-01-01"),fact(400,"2025-10-01")),
+    InterestExpense:unit(fact(0,"2025-01-01")),
+    NetCashProvidedByUsedInOperatingActivities:unit(fact(-72,"2025-01-01"))};
+  return normalizeSecIssuerAnnualResearch({...raw,facts:{"us-gaap":facts}},
+    {...filings,sic,sicDescription:"Fixture"},mapping.cik,observedAt);
+ };
+ const pharma=make("2834");
+ const r=assessSectorResearch(pharma,observedAt);
+ assert.equal(r.status,"RESEARCH_ONLY");if(r.status!=="RESEARCH_ONLY")return;
+ assert.equal(r.sector,"PHARMACEUTICALS");
+ assert.deepEqual(r.measures.map(m=>m.value),["0.040000","0.150000","72.000000","0.080000"]);
+ assert.equal(assessSectorResearch(pharma,"2026-12-03T19:00:00.000Z").status,"UNAVAILABLE");
+ const transport=assessSectorResearch(make("4512"),observedAt);
+ assert.equal(transport.status,"RESEARCH_ONLY");if(transport.status!=="RESEARCH_ONLY")return;
+ assert.equal(transport.measures[0].value,"0.020000");
+ assert.equal(transport.measures[2].reason,"NONPOSITIVE_DENOMINATOR");
+ const finance=assessSectorResearch(make("6022"),observedAt);
+ assert.equal(finance.status,"RESEARCH_ONLY");if(finance.status!=="RESEARCH_ONLY")return;
+ assert.equal(finance.modelReview,"SPECIALIZED_MODEL_REQUIRED");
+ assert.equal(finance.valuation,null);assert.equal(finance.peerRanking,null);
+ assert.deepEqual(finance.measures.map(m=>m.key),["returnOnParentEquity","returnOnAssets","parentEquityToAssets"]);
+ for(const invalid of [unit(fact(-1,"2025-01-01")),unit(fact(1,"2025-01-01"),fact(2,"2025-01-01")),
+   unit(fact(2,"2025-01-01","2025-12-31","0000320193-25-000001"))]){
+  const other=make("2834",invalid);
+  assert.equal(other.sectorInputs.ResearchAndDevelopmentExpense,null);
+  assert.notEqual(other.sectorRevisionId,pharma.sectorRevisionId);
+  assert.deepEqual(other.revisionIds,pharma.revisionIds);
+ }
+ const missing=normalizeSecIssuerAnnualResearch(company(),filings,mapping.cik,observedAt);
+ assert.equal(assessSectorResearch(missing,observedAt).status,"UNAVAILABLE");
+});

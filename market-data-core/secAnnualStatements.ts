@@ -186,9 +186,21 @@ async function readJson(url:string,ua:string,transport:Transport):Promise<unknow
 export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submissions:unknown,cik:string,observedAt:string){
   const e=extractAnnualFacts(companyFacts,submissions,cik,observedAt);
   const revision=(facts:AnnualFacts)=>"sha256:"+createHash("sha256").update(JSON.stringify([cik,e.filing.accn,facts])).digest("hex");
+  // Same accession, unit and annual duration as the income statement.
+  // Never substitute quarterly, segment, or issuer-specific concepts.
+  const gaap=obj(obj(e.root.facts)["us-gaap"]);
+  const expense=(tag:string)=>value(gaap,[tag],e.filing,e.current.periodStart,e.current.periodEnd,true);
+  const sectorInputs={
+    ResearchAndDevelopmentExpense:expense("ResearchAndDevelopmentExpense"),
+    InterestExpense:expense("InterestExpense"),
+    OperatingLeaseCost:expense("OperatingLeaseCost"),
+  };
+  const sectorRevisionId="sha256:"+createHash("sha256").update(JSON.stringify([
+    "SEC_SECTOR_INPUTS_V1",cik,e.filing.accn,e.current.periodStart,e.current.periodEnd,sectorInputs
+  ])).digest("hex");
   let capital:SecIssuerCapitalInventory|null=null;
   try{capital=collectIssuerCapitalFacts(e.root,cik,filing(submissions,cik,observedAt,true),observedAt);}catch{ /* Annual evidence remains useful; do not fall back to older capital. */ }
-  return {scope:"SEC_ISSUER_RESEARCH" as const,authority:"NONE" as const,cik,observedAt,capital,
+  return {scope:"SEC_ISSUER_RESEARCH" as const,authority:"NONE" as const,cik,observedAt,capital,sectorInputs,sectorRevisionId,
     accession:e.filing.accn,filingAcceptedAt:e.filing.acceptedAt,
     sourceUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(cik))+"/"+e.filing.accn.replaceAll("-","")+"/"+e.filing.accn+"-index.htm",
     rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,supplement:e.supplement,capitalEfficiency:e.capitalEfficiency,projectionHistory:e.projectionHistory,cashFlowFactEvidence:e.cashFlowFactEvidence,industry:e.industry,annualCapitalResearch:e.annualCapitalResearch,

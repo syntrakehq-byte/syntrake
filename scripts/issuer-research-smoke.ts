@@ -56,6 +56,15 @@ async function main(){
   for(const row of result.rows){
    assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);
    assert.ok(!seen.has(row.cik));seen.add(row.cik);
+   const sector=row.financials?.sectorResearch;
+   if(sector?.status==="RESEARCH_ONLY"){
+     assert.equal(sector.cik,row.cik);
+     assert.equal(sector.authority,"NONE");
+     assert.equal(sector.valuation,null);
+     assert.equal(sector.available,sector.measures.filter(m=>m.value!==null).length);
+     console.log("SECTOR_RESEARCH",JSON.stringify({ticker:row.ticker,sector:sector.sector,sic:sector.sic,
+       available:sector.available,total:sector.required,keys:sector.measures.filter(m=>m.value!==null).map(m=>m.key)}));
+   }
    if("assessment" in row){
     const a=row.assessment;
     assert.equal(a.cik,row.cik);

@@ -216,3 +216,24 @@ export function analyzeReviewedOperatingCapital(currentRaw:unknown,priorRaw:unkn
   return {status:count===0?"UNAVAILABLE" as const:count===reviewedMetricNames.length?"AVAILABLE" as const:"PARTIAL" as const,
     authority:"NONE" as const,revisionIds:[...base.revisionIds,review.revisionId],metrics};
 }
+
+
+/** Descriptive annual ratios only. Inputs come from one normalized SEC filing.
+ * Cash use is historical and excludes investing and financing flows. */
+export function calculateSectorRatios(annual:ReturnType<typeof import("../../market-data-core/secAnnualStatements").normalizeSecIssuerAnnualResearch>){
+ const s=annual.current,f=annual.sectorInputs;
+ const revenue=amount(s.revenue),operatingCash=amount(s.operatingCashFlow);
+ const research=amount(f.ResearchAndDevelopmentExpense);
+ const assets=amount(annual.supplement.current.totalAssets);
+ const cash=amount(s.cashAndEquivalents);
+ return {
+   operatingCashFlowMargin:ratio(operatingCash,revenue),
+   operatingCashFlowToClosingAssets:ratio(operatingCash,assets),
+   cashToClosingAssets:ratio(cash,assets),
+   researchExpenseToRevenue:ratio(research,revenue),
+   researchExpenseToClosingAssets:ratio(research,assets),
+   operatingLeaseCostToRevenue:ratio(amount(f.OperatingLeaseCost),revenue),
+   operatingIncomeToInterestExpense:ratio(amount(s.operatingIncome),amount(f.InterestExpense)),
+   netOperatingCashUse:numeric(operatingCash===null?null:operatingCash<0n?-operatingCash:0n),
+ };
+}
