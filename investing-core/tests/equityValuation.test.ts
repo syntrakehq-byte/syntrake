@@ -1,3 +1,4 @@
+import {reviewOpportunity} from "../intelligence/opportunityReview";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { evaluateCommonEquity,evaluateResolvedSecCommonEquity,readResolvedSecFundamentals } from "../intelligence/equityValuation";
@@ -113,6 +114,11 @@ test("canonical daily close reuses gated Market adapter, preserves source qualit
  assert.equal((await readCanonicalSecDailyClose({...opts,env:{...env,SYNTRAKE_MARKET_APPROVED_SHA:"b".repeat(40)},transport})).status,"UNAVAILABLE");
  assert.equal(calls,0);
  const result=await readCanonicalSecDailyClose({...opts,transport});assert.equal(calls,1);assert.equal(result.status,"AVAILABLE");if(result.status!=="AVAILABLE")return;
+ assert.equal(result.quoteEvidence.marketDate,"2026-12-03");
+ assert.equal(result.quoteEvidence.value.identityEvidenceId,"listing-evidence");
+ assert.deepEqual(result.quoteEvidence.quality.flags,["LATENCY_NOT_VERIFIED"]);
+ assert.equal(result.quoteEvidence.publishedAt,undefined);
+ assert.notEqual(result.quoteEvidence.revisionId,result.sourceRevisionId);
  assert.equal(result.price,"75");assert.equal(result.marketDate,"2026-12-03");assert.equal(result.listingId,listingId);
  assert.equal(result.valuationReady,false);assert.deepEqual(result.quality.flags,["LATENCY_NOT_VERIFIED"]);assert.match(result.sourceRevisionId,/^sha256:[a-f0-9]{64}$/);
 });
@@ -126,6 +132,15 @@ test("reviewed canonical valuation composes FCFF and WACC with equity bridge and
  const r=evaluateReviewedCanonicalValuation(i);assert.equal(r.status,"AVAILABLE");if(r.status!=="AVAILABLE")return;
  assert.equal(r.valuation.scenarios[1].valuePerShare,"190.000000");assert.equal(r.reviewedAssumptionRevisionId,"forecast-review");assert.equal(r.authority,"NONE");
  const risk=r.sensitivity;
+ for(const [price,expected] of [["75","DISCOUNT_SURVIVES_STRESS"],["85","DISCOUNT_SENSITIVE_TO_STRESS"],
+   ["190","WITHIN_ESTIMATED_RANGE"],["291","ABOVE_OPTIMISTIC_VALUE"]]){
+   const assessment=reviewOpportunity({...i,quoteEvidence:{...i.quoteEvidence,value:{...i.quoteEvidence.value,price}}});
+   assert.equal(assessment.decision,"ABSTAIN");assert.equal(assessment.orders,null);
+   assert.equal(assessment.status,"RESEARCH_ONLY");
+   if(assessment.status==="RESEARCH_ONLY")assert.equal(assessment.conclusion,expected);
+ }
+ const unverified=reviewOpportunity({...i,quoteEvidence:{...i.quoteEvidence,quality:{coverage:"FULL",flags:["LATENCY_NOT_VERIFIED"]}}});
+ assert.equal(unverified.status,"BLOCKED");assert.equal(unverified.valuation,null);
  assert.deepEqual(risk.range,{low:"90.000000",central:"190.000000",high:"290.000000"});
  assert.equal(risk.impliedFcffMultiplier,"0.425000");
  assert.equal(risk.relativeSpread,"1.052632");

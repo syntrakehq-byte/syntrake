@@ -499,7 +499,17 @@ export async function readCanonicalSecDailyClose(input:Readonly<{
     const listingEvidence=i.identifiers.filter(e=>final.evidenceIds.includes(e.evidenceId)&&e.scope==="LISTING"&&e.listingRef===i.listingRef&&e.instrumentRef===i.instrumentRef&&
       (e.validity.validFrom===null||e.validity.validFrom<=bar.marketDate)&&(e.validity.validTo===null||bar.marketDate<e.validity.validTo));
     if(!listingEvidence.length)return unavailable("IDENTITY_UNRESOLVED");
-    return {status:"AVAILABLE" as const,authority:"NONE" as const,valuationReady:false as const,
+    if(listingEvidence.length!==1)return unavailable("IDENTITY_UNRESOLVED");
+    // Preserve the original envelope timestamps, quality flags and rights.
+    // Observation time cannot attest a missing source publication time.
+    const quoteEvidence={...series.envelope,marketDate:bar.marketDate,
+      revisionId:"sha256:"+createHash("sha256").update(JSON.stringify([
+       "LISTING_DAILY_CLOSE_V1",series.envelope.revisionId,i.listingRef,bar.marketDate,listingEvidence[0].evidenceId
+      ])).digest("hex"),
+      value:{issuerId:i.issuerRef,instrumentId:i.instrumentRef,listingId:i.listingRef,
+        symbol:l.ticker,mic:l.mic,currency:l.tradingCurrency,price:bar.close,priceType:"DAILY_CLOSE" as const,
+        marketDate:bar.marketDate,observedAt:series.observedAtUtc,identityEvidenceId:listingEvidence[0].evidenceId}};
+    return {status:"AVAILABLE" as const,authority:"NONE" as const,valuationReady:false as const,quoteEvidence,
       issuerId:i.issuerRef,issuerCik:r.mapping.cik,instrumentId:i.instrumentRef,listingId:i.listingRef,
       symbol:l.ticker,mic:l.mic,currency:l.tradingCurrency,price:bar.close,priceType:"DAILY_CLOSE" as const,
       marketDate:bar.marketDate,observedAt:series.observedAtUtc,exchangeTimezone:series.exchangeTimezone,

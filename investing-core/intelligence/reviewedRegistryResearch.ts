@@ -7,10 +7,14 @@ import {assessIndustryMetricApplicability} from "./industryMetricApplicability";
 import {analyzeProjectionHistory} from "./projectionHistory";
 import {evaluateHistoricalDcfSensitivity} from "./historicalDcfSensitivity";
 import {inspectCapitalBridge} from "./capitalBridgeReview";
-import {evaluateReviewedCanonicalValuation} from "./reviewedCanonicalValuation";
+import {reviewOpportunity} from "./opportunityReview";
+import {readCanonicalSecDailyClose} from "../../market-data-core/dynamicMarketGateway";
 /** No authorization to produce a price or investment decision from a registry
- * review. The only network requests are the existing bounded SEC reader. */
-export async function researchReviewedPreviewRegistry(raw:unknown,options:{userAgent:string;clock?:()=>Date;transport?:typeof fetch}){
+ * review. Market access requires explicit server configuration and a pinned build. */
+export async function researchReviewedPreviewRegistry(raw:unknown,options:{
+ readReviews?:(key:{issuerId:string;instrumentId:string;annualRevision:string;asOf:string})=>Promise<{
+   assumptions:unknown;capital:unknown;assumptionPolicyId:string;capitalPolicyId:string}>;
+ market?:Pick<Parameters<typeof readCanonicalSecDailyClose>[0],"env"|"checkoutSha"|"transport">;userAgent:string;clock?:()=>Date;transport?:typeof fetch}){
  const clock=options.clock??(()=>new Date()),asOf=clock().toISOString();
  const prepared=prepareReviewedPreviewRegistry(raw,asOf,asOf);
  const rows=[];
@@ -27,13 +31,30 @@ export async function researchReviewedPreviewRegistry(raw:unknown,options:{userA
    const capitalEfficiencyMetrics=calculateCapitalEfficiencyMetrics(annual,prior,r.evidence.capitalEfficiency.current,r.evidence.capitalEfficiency.prior,r.evidence.supplement.current);
    const projectionHistory=analyzeProjectionHistory(r.evidence.projectionHistory,observedAt);
    const industryApplicability=assessIndustryMetricApplicability(r.evidence.industry,{cik:r.evidence.cashFlowFactEvidence.cik,asOf:observedAt});
-   // Live current-only SEC research has no approved forecast, bridge or quote producer yet.
-   // Run the same canonical composition boundary; do not promote sensitivity output.
-   const reviewed=evaluateReviewedCanonicalValuation({...p,annualEvidence:r.evidence.current,reviewedAssumptions:null,capitalEvidence:null,quoteEvidence:null,
-     context:{asOf:observedAt,observedAt,assumptionPolicyId:"reviewed-fcff-not-configured",capitalPolicyId:"reviewed-capital-not-configured",quotePolicyId:"canonical-quote-not-configured"}});
+   const close=options.market?await readCanonicalSecDailyClose({
+     ...options.market,candidate:p.candidate,registry:p.registry,clock,asOf:observedAt,
+     approvedPolicyIds:[...p.approvedRegistryPolicyIds,"market-authenticated-readthrough"],
+   }):null;
+   // Do not infer publication time from retrieval or promote a flagged quote.
+   const marketReview=close?.status==="AVAILABLE"?{
+     status:"OBSERVED" as const,marketDate:close.marketDate,observedAt:close.observedAt,
+     sourceRevisionId:close.sourceRevisionId,flags:close.quality.flags,
+     blocker:close.valuationBlocker,valuationReady:false as const,
+   }:{status:"UNAVAILABLE" as const,reason:close?.reason??"MARKET_NOT_CONFIGURED",valuationReady:false as const};
+   const cutoff=close?.status==="AVAILABLE"?close.observedAt:observedAt;
+   const reviews=options.readReviews?await options.readReviews({issuerId:id.issuerRef,
+     instrumentId:id.instrumentRef,annualRevision:r.evidence.current.revisionId,asOf:cutoff}):null;
+   const reviewed=reviewOpportunity({...p,annualEvidence:r.evidence.current,reviewedAssumptions:reviews?.assumptions??null,
+     capitalEvidence:reviews?.capital??null,quoteEvidence:close?.status==="AVAILABLE"?close.quoteEvidence:null,
+     context:{asOf:cutoff,observedAt:clock().toISOString(),assumptionPolicyId:reviews?.assumptionPolicyId??"unconfigured",
+       capitalPolicyId:reviews?.capitalPolicyId??"unconfigured",quotePolicyId:"market-authenticated-readthrough"}});
    rows.push({status:"RESEARCH_ONLY" as const,ticker:id.listing.ticker,issuerId:id.issuerRef,instrumentId:id.instrumentRef,listingId:id.listingRef,
       reviewId:p.reviewId,identityEvidenceIds:r.identityEvidenceIds,accession:r.evidence.accession,fundamental,annualCapitalResearch:analyzeReportedAnnualCapital(annualFacts,r.evidence.annualCapitalResearch,r.evidence.industry,{cik:r.evidence.cashFlowFactEvidence.cik,accession:r.evidence.accession,asOf:observedAt}),industry:r.evidence.industry,industryApplicability,cashFlowFactEvidence:r.evidence.cashFlowFactEvidence,productiveAssetCashFlow:calculateReportedProductiveAssetCashFlow(annual,r.evidence.cashFlowFactEvidence,{cik:r.evidence.cashFlowFactEvidence.cik,accession:r.evidence.accession,asOf:observedAt}),supplementaryMetrics,capitalEfficiencyMetrics,supplementRevisionId:r.evidence.supplement.revisionId,capitalEfficiencyRevisionId:r.evidence.capitalEfficiency.revisionId,projectionHistory,conditionalDcf:industryApplicability.dcfApplicability==="SPECIALIZED_MODEL_REQUIRED"?null:evaluateHistoricalDcfSensitivity(r.evidence.current,r.evidence.projectionHistory,observedAt),capital:r.evidence.capital,capitalReview:inspectCapitalBridge(r.evidence.capital),
-      valuation:null,reviewedValuation:reviewed,valuationBlockers:["REVIEWED_FCFF_ASSUMPTIONS","COMPLETE_REVIEWED_EQUITY_BRIDGE","APPROVED_CANONICAL_QUOTE"],authority:"NONE" as const});
+      valuation:reviewed.valuation,marketReview,opportunityReview:reviewed,reviewedValuation:reviewed.reviewedValuation,
+      valuationBlockers:[...(!reviews?.assumptions?["REVIEWED_FCFF_ASSUMPTIONS"]:[]),
+       ...(!reviews?.capital?["COMPLETE_REVIEWED_EQUITY_BRIDGE"]:[]),
+       marketReview.status==="OBSERVED"?marketReview.blocker:marketReview.reason,
+       ...(reviewed.status==="BLOCKED"?[reviewed.reason]:[])],authority:"NONE" as const});
  }
  return rows;
 }
