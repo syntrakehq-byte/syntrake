@@ -125,6 +125,36 @@ test("reviewed canonical valuation composes FCFF and WACC with equity bridge and
  const i={...canonicalInput,reviewedAssumptions:review,context:{...context,assumptionPolicyId:"review-policy"}};
  const r=evaluateReviewedCanonicalValuation(i);assert.equal(r.status,"AVAILABLE");if(r.status!=="AVAILABLE")return;
  assert.equal(r.valuation.scenarios[1].valuePerShare,"190.000000");assert.equal(r.reviewedAssumptionRevisionId,"forecast-review");assert.equal(r.authority,"NONE");
+ const risk=r.sensitivity;
+ assert.deepEqual(risk.range,{low:"90.000000",central:"190.000000",high:"290.000000"});
+ assert.equal(risk.impliedFcffMultiplier,"0.425000");
+ assert.equal(risk.relativeSpread,"1.052632");
+ assert.equal(risk.position,"BELOW_RANGE");
+ assert.equal(risk.coverage,"COMPLETE");
+ assert.equal(risk.belowConservativeInAllCases,true);
+ assert.equal(risk.decision,"ABSTAIN");assert.equal(risk.orders,null);
+ const higherRate=risk.stress[0];
+ assert.equal(higherRate.status,"CALCULATED");
+ if(higherRate.status==="CALCULATED")assert.equal(higherRate.central,"171.818182");
+ const compare=(price:string)=>{
+   const v=evaluateReviewedCanonicalValuation({...i,quoteEvidence:{...i.quoteEvidence,value:{...i.quoteEvidence.value,price}}});
+   assert.equal(v.status,"AVAILABLE");if(v.status!=="AVAILABLE")throw Error("EXPECTED_REVIEWED_VALUE");
+   return v.sensitivity;
+ };
+ assert.equal(compare("85").belowConservativeInAllCases,false);
+ assert.equal(compare("90").position,"WITHIN_RANGE");
+ assert.equal(compare("89.999999999999").position,"BELOW_RANGE");
+ assert.equal(compare("290.000000000001").position,"ABOVE_RANGE");
+ assert.equal(compare("190").impliedFcffMultiplier,"1.000000");
+ assert.equal(compare("75").revisionId,risk.revisionId);
+ assert.notEqual(compare("76").revisionId,risk.revisionId);
+ const limited=evaluateReviewedCanonicalValuation({...i,reviewedAssumptions:{...review,value:{...review.value,
+   scenarios:cases.map(c=>({...c,terminalGrowthBps:-1000}))}}});
+ assert.equal(limited.status,"AVAILABLE",JSON.stringify(limited));
+ if(limited.status==="AVAILABLE"){
+   assert.equal(limited.sensitivity.coverage,"PARTIAL");
+   assert.equal(limited.sensitivity.belowConservativeInAllCases,null);
+ }
  for(const bad of [{...i,reviewedAssumptions:null},{...i,reviewedAssumptions:{...review,revisionId:"annual"}},{...i,reviewedAssumptions:{...review,value:{...review.value,baseRevisionId:"other"}}}]){
   const v=evaluateReviewedCanonicalValuation(bad);assert.equal(v.status,"UNAVAILABLE");if(v.status==="UNAVAILABLE")assert.equal(v.stage,"REVIEWED_DCF");
  }
