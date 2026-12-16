@@ -42,3 +42,8 @@ test("large flows remain exact with integer arithmetic",()=>{
   const r=evaluateEnterpriseDcf(evidence,{...req,scenarios:scenarios.map(x=>({...x,annualFcff:Array(3).fill("999999999999999999999999")}))});
   assert.equal(r.status,"AVAILABLE");if(r.status==="AVAILABLE")assert.equal(r.range.central,"9999999999999999999999990.000000");
 });
+
+test("DCF abstains on stale annual base even when a recent envelope is supplied",()=>{
+  const stale={...evidence,value:{...evidence.value,periodStart:"2024-01-01",periodEnd:"2024-12-31"}};
+  assert.deepEqual(evaluateEnterpriseDcf(stale,req),{status:"UNAVAILABLE",reason:"BASE_EVIDENCE_UNAVAILABLE",authority:"NONE"});
+});

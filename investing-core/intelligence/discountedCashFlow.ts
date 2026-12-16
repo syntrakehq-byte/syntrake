@@ -56,7 +56,7 @@ function calculate(s:Scenario):{value:Value;enterprise:bigint}{
     terminalValueFraction:numerator>0n?format(rounded(terminal*scale,numerator)):null,
     assumptionId:s.assumptionId,waccBps:s.waccBps,terminalGrowthBps:s.terminalGrowthBps}};
 }
-type Result=Readonly<{status:"AVAILABLE";method:"FCFF_DCF_GORDON_V1";issuerId:string;asOf:string;
+type Result=Readonly<{status:"AVAILABLE";method:"FCFF_DCF_GORDON_V1";issuerId:string;asOf:string;observedAt:string;
   currency:string;sourceRevisionId:string;scenarios:readonly Value[];
   range:{low:string;central:string;high:string};equityValue:null;valuePerShare:null;marginOfSafety:null;
   authority:"NONE"}|{status:"UNAVAILABLE";reason:"BASE_EVIDENCE_UNAVAILABLE"|"SCENARIO_ORDER_INVALID"|"NONPOSITIVE_ENTERPRISE_VALUE";authority:"NONE"}>;
@@ -79,7 +79,7 @@ export function evaluateEnterpriseDcf(currentAnnualEvidence:unknown,request:unkn
     return {status:"UNAVAILABLE",reason:"NONPOSITIVE_ENTERPRISE_VALUE",authority:"NONE"};
   if(low.enterprise>mid.enterprise||mid.enterprise>high.enterprise)
     return {status:"UNAVAILABLE",reason:"SCENARIO_ORDER_INVALID",authority:"NONE"};
-  return {status:"AVAILABLE",method:"FCFF_DCF_GORDON_V1",issuerId:x.issuerId,asOf:x.asOf,
+  return {status:"AVAILABLE",method:"FCFF_DCF_GORDON_V1",issuerId:x.issuerId,asOf:x.asOf,observedAt:x.observedAt,
     currency:base.reportingCurrency,sourceRevisionId:x.baseRevisionId,scenarios:[low.value,mid.value,high.value],
     range:{low:low.value.enterpriseValue,central:mid.value.enterpriseValue,high:high.value.enterpriseValue},
     equityValue:null,valuePerShare:null,marginOfSafety:null,authority:"NONE"};

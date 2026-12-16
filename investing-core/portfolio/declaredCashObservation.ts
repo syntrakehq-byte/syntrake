@@ -4,6 +4,7 @@ import { validMarketDate } from "../../market-data-core/identity";
 
 type Balance = Readonly<{ currency: CurrencyCode; minor: bigint }>;
 const DAY = 86_400_000;
+const MAX_OBSERVATION_AGE_MS = 300_000;
 
 /** Conservative calendar-day bound until Market supplies a session calendar.
  * Rates are foreign/base, always multiplied. Round once, half up, in base minor units.
@@ -16,11 +17,12 @@ export function observeDeclaredCash(balance: Balance, base: CurrencyCode, cutoff
       quote.symbol !== balance.currency + "/" + base || quote.currency !== base ||
       quote.provider !== "TWELVE_DATA" || quote.interval !== "1day" || quote.priceType !== "DAILY_CLOSE" ||
       !validMarketDate(quote.marketDate) || !Number.isFinite(Date.parse(quote.observedAt)) ||
-      new Date(quote.observedAt).toISOString() !== quote.observedAt || Date.parse(quote.observedAt) > at || quote.marketDate > quote.observedAt.slice(0, 10) ||
+      new Date(quote.observedAt).toISOString() !== quote.observedAt || Date.parse(quote.observedAt) > at || quote.marketDate >= quote.observedAt.slice(0, 10) ||
       !/^(?:0|[1-9][0-9]{0,19})(?:\.[0-9]{1,18})?$/.test(quote.price)) {
     return { status: "UNAVAILABLE", estimatedMinor: null } as const;
   }
-  if (Date.parse(cutoff.slice(0,10)) - Date.parse(quote.marketDate) > 4 * DAY) {
+  if (at - Date.parse(quote.observedAt) > MAX_OBSERVATION_AGE_MS ||
+      Date.parse(cutoff.slice(0,10)) - Date.parse(quote.marketDate) > 4 * DAY) {
     return { status: "STALE", estimatedMinor: null } as const;
   }
   const [whole, fraction = ""] = quote.price.split(".");

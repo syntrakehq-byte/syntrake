@@ -1,6 +1,9 @@
+import {runListedIssuerResearch} from "./listed-issuer-run";
+import {readOtherListedDirectory} from "../market-data-core/filteredCommonStockDiscovery";
+
 import assert from "node:assert/strict";
 import {readSecIssuerCatalog} from "../market-data-core/secIssuerCatalog";
-import {readNasdaqDirectory} from "../market-data-core/nasdaqResearchUniverse";
+import {readNasdaqDirectory,screenNasdaqResearchUniverse} from "../market-data-core/nasdaqResearchUniverse";
 import {SEC_ANNUAL_POLICY} from "../market-data-core/secAnnualStatements";
 import {OPENFIGI_POLICY} from "../market-data-core/openFigiEvidence";
 import {researchNasdaqIssuerBatch} from "../investing-core/intelligence/issuerResearch";
@@ -14,8 +17,69 @@ async function main(){
   console.log("ISSUER_RESEARCH_LIVE",JSON.stringify(row));
   assert.ok(row.financials);assert.ok(row.financials.metrics.operatingMargin.value!==null);
   assert.ok(row.financials.metrics.freeCashFlow.value!==null);
+  assert.ok(row.financials.supplementaryMetrics.grossMargin.value!==null);
+  assert.ok(row.financials.supplementaryMetrics.assetTurnover.value!==null);
+  assert.match(row.financials.supplementRevisionId,/^sha256:[a-f0-9]{64}$/);
+  assert.ok(row.financials.capitalInventory);const capital=row.financials.capitalInventory;
+  assert.equal(capital.cik,row.cik);assert.equal(capital.bridgeAuthority,"NONE");assert.equal("issuerId" in capital,false);
+  assert.ok(capital.facts.some(f=>f.tag==="CashAndCashEquivalentsAtCarryingValue"&&f.status==="AVAILABLE"));
+  assert.ok(capital.facts.some(f=>f.tag==="EntityCommonStockSharesOutstanding"&&f.status==="AVAILABLE"));
+  assert.equal(row.financials.projectionHistory.status,"RESEARCH_ONLY");
+  if(row.financials.projectionHistory.status!=="RESEARCH_ONLY")throw Error("PROJECTION_HISTORY_UNAVAILABLE");
+  assert.ok(row.financials.projectionHistory.periods.length>=2);
+  console.log("ISSUER_PROJECTION_HISTORY_LIVE_PASS",JSON.stringify({ticker:row.ticker,history:row.financials.projectionHistory}));
+  const notes=row.financials.capitalNoteReconciliation;
+  console.log("ISSUER_CAPITAL_NOTE_RECONCILIATION",JSON.stringify({ticker:row.ticker,notes}));
+  if(notes.status==="RECONCILED_REPORTED_COMPONENTS"){assert.equal(notes.authority,"NONE");assert.equal(notes.completeEquityBridge,null);}
+  assert.equal(row.financials.valuationReadiness.status,"BLOCKED");
+  console.log("ANNUAL_CAPITAL_RESEARCH_LIVE",JSON.stringify({ticker:row.ticker,capital:row.financials.annualCapitalResearch}));
+  console.log("ISSUER_CAPITAL_RESEARCH_LIVE_PASS",{ticker:row.ticker,accession:capital.accession,availableFacts:capital.facts.filter(f=>f.status==="AVAILABLE").length,blockers:row.financials.valuationReadiness.blockers});
   assert.equal(row.instrumentEligibility,"UNAVAILABLE");assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);
  }
  console.log("ISSUER_RESEARCH_LIVE_PASS",{count:r.rows.length,eligible:0});
+ // Select the next two eligible issuers dynamically, excluding regression targets.
+ const selected=screenNasdaqResearchUniverse(sec,directory,new Date().toISOString()).candidates.filter(x=>!["AAPL","MSFT"].includes(x.ticker)).slice(0,2).map(x=>x.ticker);
+ assert.equal(selected.length,2);
+ const expanded=await researchNasdaqIssuerBatch(sec,directory,{asOf:new Date().toISOString(),tickers:selected,approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],userAgent});
+ assert.equal(expanded.rows.length,2);
+ for(const row of expanded.rows){assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);
+  console.log("ADDITIONAL_ISSUER_RESEARCH_LIVE",JSON.stringify({ticker:row.ticker,cik:row.cik,status:row.status,identity:row.identityEvidence.reason,periodEnd:row.financials?.periodEnd??null,freeCashFlow:row.financials?.metrics.freeCashFlow.value??null,operatingMargin:row.financials?.metrics.operatingMargin.value??null,annualCapitalResearch:row.financials?.annualCapitalResearch??null,industry:row.financials?.industry??null,industryApplicability:row.financials?.industryApplicability??null,cashFlowFactEvidence:row.financials?.cashFlowFactEvidence??null,productiveAssetCashFlow:row.financials?.productiveAssetCashFlow??null}));}
+
+ const nyse=await readOtherListedDirectory();
+ const seen=new Set<string>();
+ await new Promise(resolve=>setTimeout(resolve,2500));
+ for await(const result of runListedIssuerResearch(sec,directory,nyse,{userAgent,pages:2})){
+  assert.equal(result.rows.length,4);
+  const c=result.coverage;
+  assert.equal(c.processed,c.complete+c.partial+c.blocked);
+  console.log("LISTED_COVERAGE",JSON.stringify(c));
+  for(const row of result.rows){
+   assert.equal(row.authority,"NONE");assert.equal(row.valuation,null);
+   assert.ok(!seen.has(row.cik));seen.add(row.cik);
+   const sector=row.financials?.sectorResearch;
+   if(sector?.status==="RESEARCH_ONLY"){
+     assert.equal(sector.cik,row.cik);
+     assert.equal(sector.authority,"NONE");
+     assert.equal(sector.valuation,null);
+     assert.equal(sector.available,sector.measures.filter(m=>m.value!==null).length);
+     console.log("SECTOR_RESEARCH",JSON.stringify({ticker:row.ticker,sector:sector.sector,sic:sector.sic,
+       available:sector.available,total:sector.required,keys:sector.measures.filter(m=>m.value!==null).map(m=>m.key)}));
+   }
+   if("assessment" in row){
+    const a=row.assessment;
+    assert.equal(a.cik,row.cik);
+    assert.equal(a.available+a.missing.length,a.required);
+    assert.equal(a.status,row.status);
+    assert.equal(a.canonicalPromotion,false);
+    console.log("LISTED_EVIDENCE",JSON.stringify({ticker:row.ticker,review:a.review,available:a.available,
+     missing:a.missing.map(m=>m.key),recovered:a.recovered,revision:a.revisionId}));
+   }
+   console.log("LISTED_RESEARCH_ROW",JSON.stringify({total:result.totalIssuers,mic:row.mic,ticker:row.ticker,
+    cik:row.cik,status:row.status,identity:row.identityEvidence.reason,period:row.financials?.periodEnd,
+    operatingMargin:row.financials?.metrics.operatingMargin.value,freeCashFlow:row.financials?.metrics.freeCashFlow.value}));
+  }
+  assert.ok(result.nextCursor);
+ }
+ assert.equal(seen.size,8);
 }
 main().catch(e=>{console.error("ISSUER_RESEARCH_LIVE_FAILED",e instanceof Error?e.message:"UNKNOWN");process.exitCode=1;});

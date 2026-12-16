@@ -10,6 +10,8 @@ import { runNewsExecutorOnce } from "../autonomousExecutor";
 import { fetchSecFilings } from "../secAdapter";
 import { fetchSafeExternal } from "../sourceSecurity";
 import { PostgresNewsStore } from "../postgresStore";
+import {persistSecFilingIssuerLink} from "../secIssuerLink";
+import {prepareReviewedPreviewRegistry} from "../../market-data-core/reviewedPreviewRegistry";
 
 const DB_URL = process.env.NEWS_DATABASE_URL ?? process.env.TEST_DATABASE_URL;
 const enabled = process.env.N5_REAL_SOURCE === "1";
@@ -275,4 +277,47 @@ test("N0-T26: PID1 SIGKILL after fetch recovers in PID2 without checkpoint loss 
     if (payloadDir) await rm(payloadDir, { recursive: true, force: true });
     await isolated.close();
   }
+});
+
+
+test("real SEC issuer filing -> durable PG17 publication -> verified issuer link, replay and PIT", { skip: !enabled && "N5_REAL_SOURCE=1 required" },async()=>{
+ const isolated=await openIsolatedDatabase(),admin=isolated.admin,store=new PostgresNewsStore(new Pool({connectionString:isolated.connectionString,max:4}));
+ try{
+  await applyN1Migrations(admin);await admin.query(await readFile(migration("20261111180000_news_core_n2b_entity_links.sql"),"utf8"));
+  const raw=JSON.parse(await readFile("docs/investing/evidence/preview-registry-readback-20261206.json","utf8"));
+  const registry=prepareReviewedPreviewRegistry(raw,raw.observedAt,raw.observedAt).flatMap(r=>r.registry);
+  await store.ensureSource("sec-edgar","sec");
+  for(const cik of ["0000320193","0000789019"]){
+   const batch=await fetchSecFilings({cik,userAgent:userAgent(),now:new Date(),signal:AbortSignal.timeout(30000)});
+   const p=batch.publications.find(x=>x.form==="10-K"||x.form==="10-Q");assert.ok(p);
+   const observation=batch.observations.find(x=>x.publicationId===p.publicationId);assert.ok(observation);
+   const scope="issuer-link:"+cik;await installTarget(store,scope,cik);
+   await store.ingestAdministrative({publications:[p],observations:[observation],checkpoint:{sourceId:"sec-edgar",collectionScopeKey:scope,cursor:null,updatedAt:p.firstSeenAt}});
+   // A sealed frontier is deliberately in the near future. A committed
+   // row is not yet a PIT-visible row. Wait for the actual read clock,
+   // never manufacture a future cutoff to make the test pass.
+   const deadline=Date.now()+15000;
+   let asOf=new Date().toISOString();
+   while(!(await store.readPublicationRevisionsAsOf(asOf,p.publicationId)).length){
+    if(Date.now()>=deadline)throw Error("SEC_PUBLICATION_VISIBILITY_TIMEOUT");
+    await new Promise(resolve=>setTimeout(resolve,100));
+    asOf=new Date().toISOString();
+   }
+   const input={publication:p,observation,registry,approvedRegistryPolicyIds:["sec-public-issuer-catalog-v1"],asOf};
+   const linked=await persistSecFilingIssuerLink(store,input);
+   if(linked.status!=="EXACT_ISSUER")throw Error("SEC_LINK_UNAVAILABLE:"+linked.reason);
+   assert.equal(linked.inserted,true);
+   const replay=await persistSecFilingIssuerLink(store,input);assert.ok("inserted" in replay);assert.equal(replay.inserted,false);
+   const linkDeadline=Date.now()+15000;
+   let rows=await store.readEntityLinksAsOf(new Date().toISOString(),p.publicationId);
+   while(!rows.length){
+    if(Date.now()>=linkDeadline)throw Error("SEC_LINK_VISIBILITY_TIMEOUT");
+    await new Promise(resolve=>setTimeout(resolve,100));
+    rows=await store.readEntityLinksAsOf(new Date().toISOString(),p.publicationId);
+   }
+   assert.equal(rows.length,1);assert.equal(rows[0].identityStatus,"EXACT");assert.equal(rows[0].listingId,null);
+   const before=new Date(Date.parse(String(rows[0].asKnownAt))-1).toISOString();assert.equal((await store.readEntityLinksAsOf(before,p.publicationId)).length,0);
+   console.log("SEC_CANONICAL_ISSUER_LINK_LIVE",JSON.stringify({cik,publicationId:p.publicationId,accession:p.externalId,issuerId:rows[0].issuerId,linkId:linked.entityLinkRevisionId,scope:"ISSUER",database:"ISOLATED_CI",replayInserted:false}));
+  }
+ }finally{await store.close();await isolated.close();}
 });

@@ -1,0 +1,183 @@
+{
+  "aliases": [
+    {
+      "mic": "XNGS",
+      "ticker": "AAPL",
+      "aliasId": "7f64f2ce-1afc-48c5-92c7-4bc2461a1a77",
+      "aliasTo": "2026-12-13",
+      "micRole": "SEGMENT",
+      "currency": "USD",
+      "issuerId": "fa978d88-18b9-4c26-959a-7269517bd4e4",
+      "provider": "TWELVE_DATA",
+      "aliasFrom": "2026-12-06",
+      "listingId": "40deafb0-3c91-4d79-9d24-4c0cee401778",
+      "listingTo": null,
+      "assetClass": "EQUITY",
+      "listingFrom": "2026-12-06",
+      "instrumentId": "cbcbdffb-63b3-46e0-98da-b299811f13e8",
+      "providerStatus": "REVIEW_REQUIRED",
+      "providerReference": "AAPL",
+      "denominationCurrency": "USD"
+    },
+    {
+      "mic": "XNGS",
+      "ticker": "MSFT",
+      "aliasId": "7ee75cec-a749-48de-928d-2aab00f89c3b",
+      "aliasTo": "2026-12-13",
+      "micRole": "SEGMENT",
+      "currency": "USD",
+      "issuerId": "428412be-b118-4291-abc9-8d1744478530",
+      "provider": "TWELVE_DATA",
+      "aliasFrom": "2026-12-06",
+      "listingId": "eecada66-1571-4454-909b-a3b9d29e2d6c",
+      "listingTo": null,
+      "assetClass": "EQUITY",
+      "listingFrom": "2026-12-06",
+      "instrumentId": "1a5cb678-5309-45a4-badf-59618c2ebc92",
+      "providerStatus": "REVIEW_REQUIRED",
+      "providerReference": "MSFT",
+      "denominationCurrency": "USD"
+    }
+  ],
+  "reviews": [
+    {
+      "id": "d891ec5a-06ae-451e-aa63-3a5c1490a92d",
+      "cik": "0000320193",
+      "mic": "XNGS",
+      "hash": "42b6bed4a1371f0070825b98135d703e41d6c4666bf2ffc55e761544700eb644",
+      "ticker": "AAPL",
+      "micRole": "SEGMENT",
+      "observedAt": "2026-12-06T10:04:54.607Z",
+      "snapshotId": "2b0b7612-1b2c-449f-b335-8943511005f5",
+      "listingFigi": "BBG000B9Y5X2",
+      "instrumentFigi": "BBG001S5N8V8"
+    },
+    {
+      "id": "eaf461f2-5e0b-4353-9c31-167e721c8643",
+      "cik": "0000789019",
+      "mic": "XNGS",
+      "hash": "d84b52d103a892f3570403f02dff309e025aa1db5837d7360c4543977816b566",
+      "ticker": "MSFT",
+      "micRole": "SEGMENT",
+      "observedAt": "2026-12-06T10:04:54.607Z",
+      "snapshotId": "2b0b7612-1b2c-449f-b335-8943511005f5",
+      "listingFigi": "BBG000BPHFS9",
+      "instrumentFigi": "BBG001S5TD05"
+    }
+  ],
+  "policies": [
+    {
+      "id": "e726c167-10ff-4b3d-b517-533418b8f2f8",
+      "key": "sec-public-issuer-catalog-v1",
+      "display": false,
+      "storage": true,
+      "retentionUntil": null
+    },
+    {
+      "id": "be018ed8-f675-4e05-b4eb-180bc79f1d01",
+      "key": "openfigi-public-symbology-v1",
+      "display": false,
+      "storage": true,
+      "retentionUntil": null
+    }
+  ],
+  "observedAt": "2026-12-06T10:12:30.994Z",
+  "identifiers": [
+    {
+      "id": "7b7bb3ab-b5a4-4b8f-b2a9-0fca41de080c",
+      "type": "CIK",
+      "scope": "ISSUER",
+      "value": "0000320193",
+      "validTo": null,
+      "issuerId": "fa978d88-18b9-4c26-959a-7269517bd4e4",
+      "policyId": "e726c167-10ff-4b3d-b517-533418b8f2f8",
+      "sourceId": "0236ca49-ab35-40ed-918c-80082c1c0149",
+      "verified": true,
+      "listingId": null,
+      "validFrom": "2026-12-05",
+      "observedAt": "2026-12-05T15:20:18.156Z",
+      "snapshotId": "d2302275-8a9e-4f14-a403-ae11ff7a0237",
+      "instrumentId": null
+    },
+    {
+      "id": "1533ebad-ce9d-441d-943b-90149fd2eae9",
+      "type": "CIK",
+      "scope": "ISSUER",
+      "value": "0000789019",
+      "validTo": null,
+      "issuerId": "428412be-b118-4291-abc9-8d1744478530",
+      "policyId": "e726c167-10ff-4b3d-b517-533418b8f2f8",
+      "sourceId": "0236ca49-ab35-40ed-918c-80082c1c0149",
+      "verified": true,
+      "listingId": null,
+      "validFrom": "2026-12-05",
+      "observedAt": "2026-12-05T15:20:18.161Z",
+      "snapshotId": "d2302275-8a9e-4f14-a403-ae11ff7a0237",
+      "instrumentId": null
+    },
+    {
+      "id": "db5dca1b-b2a8-4534-badd-d51ebb9f8e0d",
+      "type": "FIGI",
+      "scope": "INSTRUMENT",
+      "value": "BBG001S5N8V8",
+      "validTo": null,
+      "issuerId": null,
+      "policyId": "be018ed8-f675-4e05-b4eb-180bc79f1d01",
+      "sourceId": "de0edbb6-e108-4c62-8047-ca2d9d7f935b",
+      "verified": true,
+      "listingId": null,
+      "validFrom": "2026-12-06",
+      "observedAt": "2026-12-06T10:04:54.607Z",
+      "snapshotId": "2b0b7612-1b2c-449f-b335-8943511005f5",
+      "instrumentId": "cbcbdffb-63b3-46e0-98da-b299811f13e8"
+    },
+    {
+      "id": "13169ae4-f82c-41a7-a9b8-83e64df445ae",
+      "type": "FIGI",
+      "scope": "LISTING",
+      "value": "BBG000B9Y5X2",
+      "validTo": null,
+      "issuerId": null,
+      "policyId": "be018ed8-f675-4e05-b4eb-180bc79f1d01",
+      "sourceId": "de0edbb6-e108-4c62-8047-ca2d9d7f935b",
+      "verified": true,
+      "listingId": "40deafb0-3c91-4d79-9d24-4c0cee401778",
+      "validFrom": "2026-12-06",
+      "observedAt": "2026-12-06T10:04:54.607Z",
+      "snapshotId": "2b0b7612-1b2c-449f-b335-8943511005f5",
+      "instrumentId": null
+    },
+    {
+      "id": "75f99158-e0a5-4ddf-8fa3-780cbcc3093a",
+      "type": "FIGI",
+      "scope": "INSTRUMENT",
+      "value": "BBG001S5TD05",
+      "validTo": null,
+      "issuerId": null,
+      "policyId": "be018ed8-f675-4e05-b4eb-180bc79f1d01",
+      "sourceId": "de0edbb6-e108-4c62-8047-ca2d9d7f935b",
+      "verified": true,
+      "listingId": null,
+      "validFrom": "2026-12-06",
+      "observedAt": "2026-12-06T10:04:54.607Z",
+      "snapshotId": "2b0b7612-1b2c-449f-b335-8943511005f5",
+      "instrumentId": "1a5cb678-5309-45a4-badf-59618c2ebc92"
+    },
+    {
+      "id": "67110025-cd18-41f9-8327-a15f542ae614",
+      "type": "FIGI",
+      "scope": "LISTING",
+      "value": "BBG000BPHFS9",
+      "validTo": null,
+      "issuerId": null,
+      "policyId": "be018ed8-f675-4e05-b4eb-180bc79f1d01",
+      "sourceId": "de0edbb6-e108-4c62-8047-ca2d9d7f935b",
+      "verified": true,
+      "listingId": "eecada66-1571-4454-909b-a3b9d29e2d6c",
+      "validFrom": "2026-12-06",
+      "observedAt": "2026-12-06T10:04:54.607Z",
+      "snapshotId": "2b0b7612-1b2c-449f-b335-8943511005f5",
+      "instrumentId": null
+    }
+  ]
+}

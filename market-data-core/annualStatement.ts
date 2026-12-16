@@ -24,3 +24,28 @@ export const annualFactsSchema = annualFields.refine(isAnnual,"annual period req
 export const statementSchema = z.object({issuerId:z.uuid(),...annualFields.shape}).strict().refine(isAnnual,"annual period required");
 export type AnnualFacts=z.infer<typeof annualFactsSchema>;
 export type AnnualStatement = z.infer<typeof statementSchema>;
+
+/** Separate versioned research facts: never mutate V1 statement serialization or revision IDs. */
+export const annualSupplementSchema = z.object({
+  periodEnd:z.iso.date(),grossProfit:signed.nullable(),totalAssets:nonnegative.nullable(),
+  parentEquity:signed.nullable(),consolidatedNetIncome:signed.nullable(),
+}).strict();
+export type AnnualSupplement = z.infer<typeof annualSupplementSchema>;
+
+/** Extended fact set kept separate from the original annual and supplement revisions. */
+export const annualCapitalEfficiencySchema=z.object({
+  periodEnd:z.iso.date(),reportedDepreciationAndAmortization:nonnegative.nullable(),
+  weightedAverageDilutedShares:nonnegative.nullable(),totalLiabilities:nonnegative.nullable(),
+}).strict();
+export type AnnualCapitalEfficiency=z.infer<typeof annualCapitalEfficiencySchema>;
+
+/** Historical inputs from the same currently observed original 10-K. These are
+ * descriptive facts, not forecasts or point-in-time historical vintages. */
+export const annualProjectionDriverSchema=z.object({
+  periodStart:z.iso.date(),periodEnd:z.iso.date(),revenue:signed.nullable(),operatingIncome:signed.nullable(),
+  pretaxIncome:signed.nullable(),incomeTaxExpense:signed.nullable(),reportedDepreciationAndAmortization:nonnegative.nullable(),
+  noteDepreciation:nonnegative.nullable(),noteIntangibleAmortization:nonnegative.nullable(),
+  capexOutflow:nonnegative.nullable(),operatingCashFlow:signed.nullable(),
+  currentAssets:nonnegative.nullable(),currentLiabilities:nonnegative.nullable(),
+}).strict().refine(isAnnual,"annual period required");
+export type AnnualProjectionDriver=z.infer<typeof annualProjectionDriverSchema>;
