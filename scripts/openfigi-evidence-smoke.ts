@@ -4,7 +4,7 @@ import {readOpenFigiEvidence,corroborateOpenFigiCrosswalk} from "../market-data-
 import {readNasdaqDirectory,screenNasdaqResearchUniverse} from "../market-data-core/nasdaqResearchUniverse";
 import {readFileSync} from "node:fs";
 import {publicIdentities,reviewNewIssuerIdentities} from "../investing-core/intelligence/issuerIdentityReview";
-import {readOtherListedDirectory} from "../market-data-core/filteredCommonStockDiscovery";
+import {readOtherListedDirectory,screenNyseCommonStock} from "../market-data-core/filteredCommonStockDiscovery";
 import {prepareReviewedPreviewRegistry} from "../market-data-core/reviewedPreviewRegistry";
 import {comparePublicIsinToRegistry} from "../market-data-core/publicIsinCrosswalk";
 async function main(){
@@ -40,14 +40,41 @@ async function main(){
   assert.equal(matched.canonicalIsinVerified,false);assert.equal(matched.valuationReady,false);
   console.log("PUBLIC_ISIN_REGISTRY_CORROBORATION",JSON.stringify(matched));
  }
- await new Promise(resolve=>setTimeout(resolve,2500));
- const page=await reviewNewIssuerIdentities(sec,directory,nyse,all,{asOf:new Date().toISOString(),registeredCiks});
- console.log("NEW_IDENTITY_PAGE",JSON.stringify({eligible:page.eligible,rows:page.rows.map(row=>({
-   ticker:row.ticker,cik:row.cik,status:row.status,venue:"requestedMic" in row?row.requestedMic:row.mic,
-   ...("reasons" in row?{reasons:row.reasons}:{revision:row.revisionId})
- }))}));
- for(const row of page.rows){assert.ok(!registeredCiks.has(row.cik));assert.equal(row.authority,"NONE");}
- assert.equal(page.canonicalPromotions,0);
+ // The first screened issuer on each venue is a diagnostic probe, never a registration.
+ const probes=[screen.candidates,screenNyseCommonStock(sec,nyse,at).candidates]
+   .map(group=>group.find(c=>!registeredCiks.has(c.cik)));
+ const seen=new Set<string>(),confirmed=new Set<string>();
+ let cursor:{snapshot:string;offset:number}|undefined;
+ let eligible=0;
+ for(let batch=0;batch<5;batch++){
+  await new Promise(resolve=>setTimeout(resolve,2500));
+  const page=await reviewNewIssuerIdentities(sec,directory,nyse,all,{
+    asOf:new Date().toISOString(),registeredCiks,...(cursor?{cursor}:{})});
+  eligible=page.eligible;
+  for(const row of page.rows){
+   assert.ok(!registeredCiks.has(row.cik)&&!seen.has(row.cik));
+   seen.add(row.cik);
+   assert.equal(row.authority,"NONE");
+   if(row.status==="CORROBORATED_FOR_REVIEW")confirmed.add(row.cik);
+   console.log("IDENTITY_RESULT",JSON.stringify({
+    ticker:row.ticker,cik:row.cik,status:row.status,venue:"requestedMic" in row?row.requestedMic:row.mic,
+    ...("reasons" in row?{reasons:row.reasons}:{revision:row.revisionId})
+   }));
+  }
+  assert.equal(page.canonicalPromotions,0);
+  cursor=page.nextCursor??undefined;
+  if(!cursor)break;
+  assert.equal(cursor.offset,seen.size);
+ }
+ if(!cursor)assert.equal(seen.size,eligible);
+ for(const probe of probes){
+  if(!probe)continue;
+  const hasPublicId=all.rows.some(r=>r.ticker===probe.ticker);
+  console.log("IDENTITY_PROBE",JSON.stringify({ticker:probe.ticker,hasPublicId,
+    examined:seen.has(probe.cik),confirmed:confirmed.has(probe.cik)}));
+ }
+ console.log("IDENTITY_TOTALS",JSON.stringify({eligible,examined:seen.size,confirmed:confirmed.size,
+   remaining:eligible-seen.size,canonicalPromotions:0}));
  console.log("OPENFIGI_LIVE_PASS",{count:crosswalk.length,canonicalPromotions:0});
 }
 main().catch(e=>{console.error("OPENFIGI_LIVE_FAILED",e instanceof Error?e.message:"UNKNOWN");process.exitCode=1;});
