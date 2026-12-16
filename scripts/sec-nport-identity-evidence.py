@@ -1,5 +1,5 @@
 """Bounded current observation of a specific public SEC N-PORT filing.
-Extract only identity metadata for the two review targets; no holdings values.
+Extract only identity metadata for eligible common shares; no holdings values.
 No dynamic URLs, redirects, credential use, historical backdating or writes to DB.
 """
 import datetime as dt
@@ -12,12 +12,18 @@ import xml.etree.ElementTree as ET
 
 URL = "https://www.sec.gov/Archives/edgar/data/919160/000139834426020820/primary_doc.xml"
 NS = {"n": "http://www.sec.gov/edgar/nport"}
-TARGETS = {"AAPL": ("APPLE INC", "US0378331005"), "MSFT": ("MICROSOFT CORP", "US5949181045")}
 MAX_BYTES = 16_000_000
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
+
+def valid_isin(value):
+    if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", value):
+        return False
+    digits = "".join(str(int(c, 36)) for c in value)
+    terms = [int(c) * (1 + i % 2) for i, c in enumerate(reversed(digits))]
+    return sum(t // 10 + t % 10 for t in terms) % 10 == 0
 
 def parse(raw, observed):
     if len(raw) > MAX_BYTES or re.search(rb"<!\s*(DOCTYPE|ENTITY)\b", raw, re.I):
@@ -30,7 +36,7 @@ def parse(raw, observed):
     age = (observed.date() - day).days
     if not 0 <= age <= 120:
         raise ValueError("NPORT_STALE")
-    out = {}
+    out, conflicts, owners = {}, set(), {}
     for item in root.findall(".//n:invstOrSec", NS):
         ids = item.find("n:identifiers", NS)
         if ids is None:
@@ -40,26 +46,32 @@ def parse(raw, observed):
         if tick is None:
             continue
         ticker = tick.get("value", "")
-        if ticker not in TARGETS:
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9.-]{0,19}", ticker):
             continue
         # Derivative holdings do not establish direct security ownership.
         if item.find("n:derivativeInfo", NS) is not None:
             continue
         text = lambda tag: (item.findtext("n:" + tag, default="", namespaces=NS) or "").strip()
         name = " ".join(re.sub(r"[^A-Z0-9 ]", " ", text("name").upper()).split())
-        expected, expected_isin = TARGETS[ticker]
-        if (name != expected or text("title").upper() != "COMMON STOCK"
-            or isin is None or isin.get("value") != expected_isin
-            or text("units") != "NS" or text("curCd") != "USD"
-            or text("assetCat") != "EC" or text("issuerCat") != "CORP"
-            or text("isRestrictedSec") != "N"):
-            raise ValueError("NPORT_TARGET_CONFLICT:" + ticker)
-        row = dict(ticker=ticker, isin=expected_isin, name=name, currency="USD")
+        if (text("title").upper() != "COMMON STOCK" or text("units") != "NS"
+            or text("curCd") != "USD" or text("assetCat") != "EC"
+            or text("issuerCat") != "CORP" or text("isRestrictedSec") != "N"):
+            continue
+        code = isin.get("value", "") if isin is not None else ""
+        if (not valid_isin(code) or not 1 <= len(name) <= 256
+            or len(ids.findall("n:ticker", NS)) != 1 or len(ids.findall("n:isin", NS)) != 1):
+            conflicts.add(ticker)
+            continue
+        row = dict(ticker=ticker, isin=code, name=name, currency="USD")
         if ticker in out and out[ticker] != row:
-            raise ValueError("NPORT_AMBIGUOUS")
+            conflicts.add(ticker)
+        if code in owners and owners[code] != ticker:
+            conflicts.update([ticker, owners[code]])
+        owners[code] = ticker
         out[ticker] = row
-    if set(out) != set(TARGETS):
-        raise ValueError("NPORT_TARGET_MISSING")
+    out = {k:v for k,v in out.items() if k not in conflicts}
+    if not out or len(out) > 10000:
+        raise ValueError("NPORT_INVALID_UNIVERSE")
     return dict(sourceUri=URL, hash=hashlib.sha256(raw).hexdigest(),
                 observedAt=observed.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                 reportDate=day.isoformat(), rows=[out[t] for t in sorted(out)])

@@ -3,16 +3,22 @@ import {readSecIssuerCatalog} from "../market-data-core/secIssuerCatalog";
 import {readOpenFigiEvidence,corroborateOpenFigiCrosswalk} from "../market-data-core/openFigiEvidence";
 import {readNasdaqDirectory,screenNasdaqResearchUniverse} from "../market-data-core/nasdaqResearchUniverse";
 import {readFileSync} from "node:fs";
-import {z} from "zod";
+import {publicIdentities,reviewNewIssuerIdentities} from "../investing-core/intelligence/issuerIdentityReview";
+import {readOtherListedDirectory} from "../market-data-core/filteredCommonStockDiscovery";
 import {prepareReviewedPreviewRegistry} from "../market-data-core/reviewedPreviewRegistry";
 import {comparePublicIsinToRegistry} from "../market-data-core/publicIsinCrosswalk";
 async function main(){
  const sec=await readSecIssuerCatalog({userAgent:"SYNTRAKE Registry Research security@syntrake.com"});
  const evidenceFile=process.argv[2];
  if(!evidenceFile)throw Error("NPORT_EVIDENCE_FILE_REQUIRED");
- const evidence=z.object({sourceUri:z.literal("https://www.sec.gov/Archives/edgar/data/919160/000139834426020820/primary_doc.xml"),hash:z.string().regex(/^[a-f0-9]{64}$/),observedAt:z.iso.datetime(),
- reportDate:z.iso.date(),rows:z.array(z.object({ticker:z.enum(["AAPL","MSFT"]),isin:z.string(),name:z.string(),currency:z.literal("USD")})).length(2)}).parse(JSON.parse(readFileSync(evidenceFile,"utf8")));
- const directory=await readNasdaqDirectory();
+ const all=publicIdentities.parse(JSON.parse(readFileSync(evidenceFile,"utf8")));
+ const recorded=JSON.parse(readFileSync("docs/investing/evidence/preview-registry-readback-20261206.json","utf8"));
+ const routes=prepareReviewedPreviewRegistry(recorded,recorded.observedAt,recorded.observedAt);
+ const known=new Set(routes.map(r=>r.registry[0].listing.ticker));
+ const registeredCiks=new Set(routes.flatMap(r=>r.registry[0].identifiers.filter(e=>e.type==="CIK").map(e=>e.value)));
+ const evidence={...all,rows:all.rows.filter(row=>known.has(row.ticker))};
+ assert.equal(evidence.rows.length,routes.length);
+ const [directory,nyse]=await Promise.all([readNasdaqDirectory(),readOtherListedDirectory()]);
  const screen=screenNasdaqResearchUniverse(sec,directory,new Date().toISOString());
  const jobs=evidence.rows.map(r=>{const x=screen.candidates.find(c=>c.ticker===r.ticker);
    assert.ok(x);return {ticker:r.ticker,mic:x.mic,currency:r.currency};});
@@ -24,8 +30,6 @@ async function main(){
  assert.notEqual(rows[0].figi?.shareClassFIGI,rows[1].figi?.shareClassFIGI);
  const crosswalk=jobs.map((_,i)=>corroborateOpenFigiCrosswalk(rows[i],rows[i+jobs.length]));
  for(const r of crosswalk){assert.equal(r.status,"CORROBORATED_FOR_REVIEW");console.log("CANONICAL_CROSSWALK_REVIEW",JSON.stringify({result:r,nport:evidence.sourceUri,nportHash:evidence.hash,nportObservedAt:evidence.observedAt,reportDate:evidence.reportDate,nasdaqHash:screen.nasdaqHash,authority:"NONE"}));}
- const recorded=JSON.parse(readFileSync("docs/investing/evidence/preview-registry-readback-20261206.json","utf8"));
- const routes=prepareReviewedPreviewRegistry(recorded,recorded.observedAt,recorded.observedAt);
  const at=new Date().toISOString();
  for(const x of crosswalk){
   assert.equal(x.status,"CORROBORATED_FOR_REVIEW");if(x.status!=="CORROBORATED_FOR_REVIEW")throw Error("CROSSWALK_UNAVAILABLE");
@@ -36,6 +40,14 @@ async function main(){
   assert.equal(matched.canonicalIsinVerified,false);assert.equal(matched.valuationReady,false);
   console.log("PUBLIC_ISIN_REGISTRY_CORROBORATION",JSON.stringify(matched));
  }
+ await new Promise(resolve=>setTimeout(resolve,2500));
+ const page=await reviewNewIssuerIdentities(sec,directory,nyse,all,{asOf:new Date().toISOString(),registeredCiks});
+ console.log("NEW_IDENTITY_PAGE",JSON.stringify({eligible:page.eligible,rows:page.rows.map(row=>({
+   ticker:row.ticker,cik:row.cik,status:row.status,venue:"requestedMic" in row?row.requestedMic:row.mic,
+   ...("reasons" in row?{reasons:row.reasons}:{revision:row.revisionId})
+ }))}));
+ for(const row of page.rows){assert.ok(!registeredCiks.has(row.cik));assert.equal(row.authority,"NONE");}
+ assert.equal(page.canonicalPromotions,0);
  console.log("OPENFIGI_LIVE_PASS",{count:crosswalk.length,canonicalPromotions:0});
 }
 main().catch(e=>{console.error("OPENFIGI_LIVE_FAILED",e instanceof Error?e.message:"UNKNOWN");process.exitCode=1;});
