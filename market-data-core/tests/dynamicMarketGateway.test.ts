@@ -169,7 +169,9 @@ test("Preview identity review requires exact branch and SHA; compares ticker and
    return Response.json({status:"ok",meta:{symbol,interval:"1day",currency:"USD",exchange_timezone:"America/New_York",type:"Common Stock",mic_code:"XNGS"},
       values:[{datetime:"2026-12-04",open:"75",high:"76",low:"74",close:"75",volume:"10"}]});
  };
- const opts={env:reviewEnv,checkoutSha:SHA,clock:()=>new Date("2026-12-06T15:00:00.000Z"),transport};
+ // Fixed regression cases only. The provider adapter accepts any eligible pair.
+ const targets=[{symbol:"AAPL",isin:"US0378331005",mic:"XNGS"},{symbol:"MSFT",isin:"US5949181045",mic:"XNGS"}] as const;
+ const opts={targets,env:reviewEnv,checkoutSha:SHA,clock:()=>new Date("2026-12-06T15:00:00.000Z"),transport};
  await assert.rejects(reviewTwelveDataPilotIdentity({...opts,env:{...reviewEnv,VERCEL_ENV:"production"}}),/DISABLED/);
  await assert.rejects(reviewTwelveDataPilotIdentity({...opts,env:{...reviewEnv,SYNTRAKE_MARKET_IDENTITY_REVIEW_SHA:"a".repeat(40)}}),/DISABLED/);
  assert.equal(calls,0);
@@ -177,4 +179,28 @@ test("Preview identity review requires exact branch and SHA; compares ticker and
  for(const r of result){assert.equal(r.status,"CORROBORATED_FOR_REVIEW");assert.equal(r.valuationReady,false);assert.equal("price" in r,false);}
  const mismatch=await reviewTwelveDataPilotIdentity({...opts,transport:async(url)=>{const res=await transport(url);const body=await res.json();if(new URL(url).searchParams.has("isin"))body.values[0].close="74";return Response.json(body);}});
  assert.ok(mismatch.every(r=>r.status==="UNAVAILABLE"));
+});
+
+
+test("NYSE candidate review is metadata only and rejects wrong venues, current dates and unapproved calls",async()=>{
+ const {inspectCandidateClose}=await import("../dynamicMarketGateway");
+ let calls=0;
+ const provider=(mic:string,date:string)=>async(url:string)=>{
+   calls++;
+   assert.equal(new URL(url).searchParams.get("symbol"),"EXAMPLE");
+   assert.equal(new URL(url).searchParams.get("mic_code"),"XNYS");
+   return Response.json({status:"ok",meta:{symbol:"EXAMPLE",interval:"1day",currency:"USD",
+     exchange_timezone:"America/New_York",type:"Common Stock",mic_code:mic},
+     values:[{datetime:date,open:"10",high:"12",low:"9",close:"11",volume:"20"}]});
+ };
+ const opts={ticker:"EXAMPLE",mic:"XNYS" as const,env,checkoutSha:SHA,clock:()=>new Date("2026-12-04T20:00:00Z"),
+   transport:provider("XNYS","2026-12-03")};
+ assert.equal((await inspectCandidateClose({...opts,checkoutSha:"bad"})).status,"UNAVAILABLE");
+ assert.equal((await inspectCandidateClose({...opts,env:{...env,VERCEL_ENV:"production"}})).status,"UNAVAILABLE");
+ assert.equal(calls,0);
+ const result=await inspectCandidateClose(opts);
+ assert.equal(result.status,"OBSERVED_FOR_REVIEW");assert.equal(result.canonicalIdentity,null);
+ assert.equal("price" in result,false);assert.equal(result.valuationReady,false);
+ assert.equal((await inspectCandidateClose({...opts,transport:provider("XNGS","2026-12-03")})).status,"UNAVAILABLE");
+ assert.equal((await inspectCandidateClose({...opts,transport:provider("XNYS","2026-12-04")})).status,"UNAVAILABLE");
 });

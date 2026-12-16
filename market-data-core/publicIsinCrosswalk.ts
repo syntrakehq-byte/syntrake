@@ -10,10 +10,10 @@ const isin=z.string().refine(s=>{
  return [...n].reverse().reduce((sum,x,i)=>{const a=Number(x)*(i%2?2:1);return sum+Math.floor(a/10)+a%10;},0)%10===0;
 });
 const nportSchema=z.object({sourceUri:z.literal("https://www.sec.gov/Archives/edgar/data/919160/000139834426020820/primary_doc.xml"),
- hash,observedAt:time,reportDate:z.iso.date(),rows:z.array(z.object({ticker,isin,name:z.string().min(1).max(256),currency:z.literal("USD")}).strict()).length(2)}).strict();
+ hash,observedAt:time,reportDate:z.iso.date(),rows:z.array(z.object({ticker,isin,name:z.string().min(1).max(256),currency:z.literal("USD")}).strict()).min(1).max(1000)}).strict();
 const crosswalkSchema=z.object({status:z.literal("CORROBORATED_FOR_REVIEW"),authority:z.literal("NONE"),ticker,cik:z.string().regex(/^[0-9]{10}$/),
  isin,listingFigi:z.string().regex(/^[A-Z0-9]{12}$/),shareClassFigi:z.string().regex(/^[A-Z0-9]{12}$/),compositeFigi:z.string().regex(/^[A-Z0-9]{12}$/),
- requestedMic:z.literal("XNGS"),currencyFilter:z.literal("USD"),secHash:hash,responseHashes:z.array(hash).length(2),observedAt:time}).strict();
+ requestedMic:z.enum(["XNGS","XNYS"]),currencyFilter:z.literal("USD"),secHash:hash,responseHashes:z.array(hash).length(2),observedAt:time}).strict();
 type Route=Readonly<{candidate:CatalogCandidate;registry:readonly CanonicalIdentity[];approvedRegistryPolicyIds:readonly string[]}>;
 const blocked=(reason:string)=>({status:"UNAVAILABLE" as const,reason,authority:"NONE" as const});
 /** Compare a CURRENT public, independently corroborated ISIN crosswalk to
@@ -27,7 +27,7 @@ export function comparePublicIsinToRegistry(input:{nport:unknown;crosswalk:unkno
  const age=(Date.parse(at.slice(0,10))-Date.parse(n.reportDate))/86400000;
  if(registryAt>at||n.observedAt>at||x.observedAt>at||Date.parse(at)-Date.parse(x.observedAt)>300000||
     Date.parse(x.observedAt)-Date.parse(n.observedAt)<0||Date.parse(x.observedAt)-Date.parse(n.observedAt)>300000||
-    age<0||age>120||new Set(n.rows.map(r=>r.ticker)).size!==2||new Set(n.rows.map(r=>r.isin)).size!==2)
+    age<0||age>120||new Set(n.rows.map(r=>r.ticker)).size!==n.rows.length||new Set(n.rows.map(r=>r.isin)).size!==n.rows.length)
   return blocked("PUBLIC_CROSSWALK_STALE_OR_FUTURE");
  const rows=n.rows.filter(r=>r.ticker===x.ticker&&r.isin===x.isin&&r.currency===x.currencyFilter);
  if(rows.length!==1)return blocked("PUBLIC_CROSSWALK_CONFLICT");
@@ -37,7 +37,7 @@ export function comparePublicIsinToRegistry(input:{nport:unknown;crosswalk:unkno
  const d=resolveSecIssuerForListing({candidate:r.candidate,registry:r.registry,asOf:registryAt,approvedRightsPolicyIds:r.approvedRegistryPolicyIds});
  if(d.status!=="AVAILABLE")return blocked("REGISTRY_IDENTITY_UNAVAILABLE");
  const i=d.identity,l=i.listing;
- if(d.mapping.cik!==x.cik||l.ticker!==x.ticker||l.mic!==x.requestedMic||l.micRole!=="SEGMENT"||l.tradingCurrency!==x.currencyFilter)
+ if(d.mapping.cik!==x.cik||l.ticker!==x.ticker||l.mic!==x.requestedMic||l.micRole!==(x.requestedMic==="XNYS"?"OPERATING":"SEGMENT")||l.tradingCurrency!==x.currencyFilter)
   return blocked("PUBLIC_CROSSWALK_IDENTITY_CONFLICT");
  const trusted=i.identifiers.filter(e=>d.evidenceIds.includes(e.evidenceId));
  const instrument=trusted.filter(e=>e.type==="FIGI"&&e.scope==="INSTRUMENT"&&e.instrumentRef===i.instrumentRef&&e.listingRef===null&&e.issuerRef===null);

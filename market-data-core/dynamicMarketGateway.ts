@@ -519,3 +519,28 @@ export async function readCanonicalSecDailyClose(input:Readonly<{
       valuationBlocker:"MARKET_QUALITY_REVIEW_REQUIRED" as const};
   }catch{return unavailable("QUOTE_UNAVAILABLE");}
 }
+
+
+/** Diagnostics for a screened issuer without a reviewed provider alias.
+ * No quote envelope, registry promotion, raw price, or valuation authority. */
+export async function inspectCandidateClose(input:{
+  ticker:string;mic:"XNGS"|"XNYS";env:Env;checkoutSha:string;transport?:Transport;clock?:()=>Date;
+}){
+ const blocked={authority:"NONE" as const,valuationReady:false as const,canonicalIdentity:null};
+ if(input.env.VERCEL_ENV!=="preview"||!["XNYS","XNGS"].includes(input.mic)||
+    !/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(input.ticker))return {...blocked,status:"UNAVAILABLE" as const};
+ try{
+  const instrument=instrumentIdentity({kind:"EQUITY",symbol:input.ticker,mic:input.mic,currency:"USD"});
+  const clock=input.clock??(()=>new Date()),before=clock().getTime();
+  const series=await fetchPersonalReleaseDailySeries({instrument,env:input.env,checkoutSha:input.checkoutSha,
+    outputSize:2,clock,...(input.transport?{transport:input.transport}:{})});
+  const observed=Date.parse(series.observedAtUtc);
+  if(!Number.isFinite(before)||observed<before||observed-before>300000||series.exchangeTimezone!=="America/New_York"||
+    series.envelope.status!=="AVAILABLE")return {...blocked,status:"UNAVAILABLE" as const};
+  const day=localMarketDate(observed,series.exchangeTimezone);
+  const close=[...series.candles].reverse().find(c=>recentCompletedDate(c.marketDate,day));
+  if(!close||series.candles.some(c=>c.marketDate>day))return {...blocked,status:"UNAVAILABLE" as const};
+  return {...blocked,status:"OBSERVED_FOR_REVIEW" as const,marketDate:close.marketDate,
+    observedAt:series.observedAtUtc,flags:series.envelope.quality.flags};
+ }catch{return {...blocked,status:"UNAVAILABLE" as const};}
+}

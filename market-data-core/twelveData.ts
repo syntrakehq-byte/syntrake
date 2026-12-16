@@ -350,11 +350,11 @@ function requireIdentityReviewReady(env:Env,checkoutSha:string|undefined):string
    throw new MarketDataError("DISABLED");
  return env.SYNTRAKE_TWELVE_DATA_API_KEY!;
 }
-const reviewTargets=[{symbol:"AAPL",isin:"US0378331005"},{symbol:"MSFT",isin:"US5949181045"}] as const;
+type IdentityTarget=Readonly<{symbol:string;isin:string;mic:"XNGS"|"XNYS"}>;
 /** At most four requests, two modes per reviewed target, no retries. Compare
  * both real provider responses on the same completed exchange-local dates.
  * Only metadata and booleans leave the process, not prices or raw payloads. */
-export async function reviewTwelveDataPilotIdentity(input:{env:Env;checkoutSha:string;transport?:Fetcher;clock?:Clock}){
+export async function reviewTwelveDataPilotIdentity(input:{targets:readonly IdentityTarget[];env:Env;checkoutSha:string;transport?:Fetcher;clock?:Clock}){
  requireIdentityReviewReady(input.env,input.checkoutSha);
  const clock=input.clock??(()=>new Date());
  const start=clock();
@@ -365,8 +365,13 @@ export async function reviewTwelveDataPilotIdentity(input:{env:Env;checkoutSha:s
  const midnight=Date.parse(day+"T00:00:00Z");
  const startDate=new Date(midnight-4*86400000).toISOString().slice(0,10),endDate=new Date(midnight-86400000).toISOString().slice(0,10);
  const results=[];
- for(const target of reviewTargets){
-   const instrument=instrumentIdentity({kind:"EQUITY",symbol:target.symbol,mic:"XNGS",currency:"USD"});
+ const targets=input.targets;
+ if(!targets?.length||targets.length>2||new Set(targets.map(t=>t.symbol)).size!==targets.length||
+   new Set(targets.map(t=>t.isin)).size!==targets.length||
+   targets.some(t=>!["XNGS","XNYS"].includes(t.mic)||!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(t.symbol)||
+     !/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(t.isin)))throw new MarketDataError("INVALID_REQUEST");
+ for(const target of targets){
+   const instrument=instrumentIdentity({kind:"EQUITY",symbol:target.symbol,mic:target.mic,currency:"USD"});
    try{
     const options={env:input.env,checkoutSha:input.checkoutSha,instrument,outputSize:4,startDate,endDate,clock,
       internalAuthorization:IDENTITY_REVIEW_INTERNAL,rights:{policyId:"provider-contract-pending",display:false,retentionUntil:null},
@@ -378,11 +383,11 @@ export async function reviewTwelveDataPilotIdentity(input:{env:Env;checkoutSha:s
     const observedAt=byIsin.observedAtUtc;
     const age=Date.parse(observedAt)-start.getTime();
     const available=sameTimezone&&sameBars&&age>=0&&age<=300000;
-    results.push({ticker:target.symbol,isin:target.isin,mic:"XNGS",currency:"USD",provider:"TWELVE_DATA",observedAt,
+    results.push({ticker:target.symbol,isin:target.isin,mic:target.mic,currency:"USD",provider:"TWELVE_DATA",observedAt,
       marketDate:byIsin.candles.at(-1)?.marketDate??null,status:available?"CORROBORATED_FOR_REVIEW" as const:"UNAVAILABLE" as const,
       sameBars,sameTimezone,authority:"NONE" as const,valuationReady:false});
    }catch(error){
-    results.push({ticker:target.symbol,isin:target.isin,mic:"XNGS",currency:"USD",provider:"TWELVE_DATA",status:"UNAVAILABLE" as const,
+    results.push({ticker:target.symbol,isin:target.isin,mic:target.mic,currency:"USD",provider:"TWELVE_DATA",status:"UNAVAILABLE" as const,
       reason:error instanceof MarketDataError?error.code:"UNCLASSIFIED",authority:"NONE" as const,valuationReady:false});
    }
  }
