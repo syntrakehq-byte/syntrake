@@ -86,7 +86,7 @@ function PlanEditor({lang,today,start}:Props){
    <button className={button+" print:hidden"} disabled={plan.lines.length>=100} onClick={()=>setPlan({...plan,lines:[...plan.lines,line()]})}>+ {t.add}</button>
    {result.ok&&<p>{t.cashTarget} · {percent(result.rows[result.rows.length-1].target)}</p>}
   </div>
-  {!result.ok?<p role="status" className="text-sm text-amber-200">{t[result.error]}</p>:<>
+  {result.ok===false?<p role="status" className="text-sm text-amber-200">{t[result.error]}</p>:<>
    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-live="polite">
     {([[t.total,result.current],[t.next,result.after],[t.loss+" · "+t.next,result.afterLoss],[t.left,result.after-result.afterLoss]] as const).map(([label,n])=>
      <div key={label} className="rounded-xl bg-[#1a3045] p-4"><p className="text-xs text-slate-300">{label}</p>
