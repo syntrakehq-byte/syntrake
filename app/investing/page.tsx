@@ -1,3 +1,4 @@
+import PersonalPlan from "./PersonalPlan";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
@@ -21,51 +22,51 @@ export const metadata: Metadata = {
 const texts = {
   pt: {
     kicker: "Área independente", title: "Investing",
-    intro: "O teu espaço de investimento a médio e longo prazo. Consulta a estrutura e as declarações já guardadas; os preços e as valorizações ainda não estão disponíveis.",
+    intro: "Define os teus objetivos de alocação e vê como um reforço ou uma queda afetaria a carteira.",
     label: "Estrutura existente", unknown: "Não conseguimos confirmar os teus dados neste momento.",
     none: "Não encontramos uma conta Investing nesta consulta autenticada.",
     single: "Encontrámos uma conta Investing com {n} portfólio(s) associado(s).",
     multiple: "Tens várias contas Investing. Nenhuma é escolhida automaticamente.",
     disabled: "A leitura Investing está desativada neste ambiente.",
-    actions: "Funcionalidades do R2", open: "Abrir", unavailable: "Indisponível aqui",
+    actions: "Conta e dados guardados", open: "Abrir", unavailable: "Indisponível aqui",
     existing: "Contas e portfólios", existingInfo: "Consulta estrutural de contas e portfólios da tua identidade.",
     profile: "Perfil e objetivos", profileInfo: "Revê as tuas declarações, objetivos e correções anteriores.",
     importer: "Importações declaradas", importerInfo: "Regista valores e posições não verificados, sem movimentos financeiros.",
     setup: "Primeiro portfólio", setupInfo: "Começa gradualmente a criar a estrutura Investing.",
     truth: "Declaração ≠ dinheiro verificado",
-    truthInfo: "O R2 não fornece preços de mercado, rentabilidades nem confirma saldos. Estes dados exigirão fases posteriores.",
+    truthInfo: "Confirma as posições e os saldos com a tua corretora antes de tomares decisões.",
   },
   en: {
     kicker: "Independent workspace", title: "Investing",
-    intro: "Your space for medium- and long-term investing. Review saved structures and declarations; market prices and valuations are not yet available.",
+    intro: "Set allocation targets and see how a contribution or decline would affect your portfolio.",
     label: "Existing structure", unknown: "We cannot verify your data right now.",
     none: "No Investing account was found in this authenticated read.",
     single: "An Investing account with {n} associated portfolio(s) was found.",
     multiple: "Multiple Investing accounts found. None is selected automatically.",
     disabled: "Investing read access is disabled in this environment.",
-    actions: "R2 features", open: "Open", unavailable: "Unavailable here",
+    actions: "Account and saved data", open: "Open", unavailable: "Unavailable here",
     existing: "Accounts and portfolios", existingInfo: "Read-only structure of accounts and portfolios owned by your identity.",
     profile: "Profile and goals", profileInfo: "Review your declarations, goals and prior corrections.",
     importer: "Declared imports", importerInfo: "Record unverified cash and holdings without financial postings.",
     setup: "First portfolio", setupInfo: "Progressively set up your Investing structure.",
     truth: "Declaration ≠ verified cash",
-    truthInfo: "R2 does not provide market prices, performance or verified balances. Later phases will address these.",
+    truthInfo: "Check holdings and balances with your broker before making decisions.",
   },
   fr: {
     kicker: "Espace indépendant", title: "Investing",
-    intro: "Votre espace pour investir à moyen et long terme. Consultez vos structures et déclarations, sans inventer les cours ni les valorisations.",
+    intro: "Définissez vos objectifs et simulez un versement ou une baisse sur votre portefeuille.",
     label: "Structure existante", unknown: "Impossible de vérifier vos données pour le moment.",
     none: "Aucun compte Investing trouvé dans cette consultation authentifiée.",
     single: "Un compte Investing avec {n} portefeuille(s) associé(s) a été identifié.",
     multiple: "Plusieurs comptes Investing identifiés. Aucun n'est sélectionné automatiquement.",
     disabled: "La lecture Investing est désactivée dans cet environnement.",
-    actions: "Fonctionnalités R2", open: "Ouvrir", unavailable: "Indisponible ici",
+    actions: "Compte et données enregistrées", open: "Ouvrir", unavailable: "Indisponible ici",
     existing: "Comptes et portefeuilles", existingInfo: "Consultation structurelle des comptes et portefeuilles de votre identité.",
     profile: "Profil et objectifs", profileInfo: "Retrouvez vos déclarations, objectifs et corrections précédentes.",
     importer: "Importations déclarées", importerInfo: "Déclarez liquidités et positions non vérifiées, sans mouvement financier.",
     setup: "Premier portefeuille", setupInfo: "Commencez progressivement la configuration Investing.",
     truth: "Déclaration ≠ liquidités vérifiées",
-    truthInfo: "R2 ne fournit ni cours, ni performance, ni solde confirmé. Les phases suivantes traiteront ces données.",
+    truthInfo: "Vérifiez les positions et les soldes auprès de votre courtier avant toute décision.",
   },
 } as const;
 
@@ -106,6 +107,7 @@ export default async function InvestingHub({
         <h1 className="mt-3 text-4xl font-semibold text-white">{t.title}</h1>
         <p className="mt-4 max-w-3xl text-sm leading-7 text-[#bac8dc]">{t.intro}</p>
       </section>
+      <PersonalPlan lang={lang} today={new Date().toISOString().slice(0,10)} />
       <div className="mt-6 flex items-start gap-4 rounded-2xl border border-[#293a54] bg-[#142037] px-5 py-5">
         <Layers3 aria-hidden="true" size={22} className="mt-0.5 shrink-0 text-[#e0c38e]" />
         <div>
@@ -120,7 +122,7 @@ export default async function InvestingHub({
               <div className="flex items-start justify-between gap-3">
                 <span className="inline-flex rounded-xl border border-[#50617c]/45 bg-[#243450] p-3 text-[#e5cc9f]"><Icon aria-hidden="true" size={21} /></span>
                 <span className={"rounded-full border px-3 py-1 text-xs " + (enabled ? "border-[#416e63] bg-[#24483d]/40 text-[#9bdac3]" : "border-[#455067] bg-[#253047] text-[#aeb7cc]")}>
-                  {enabled ? "R2" : t.unavailable}
+                  {enabled ? t.open : t.unavailable}
                 </span>
               </div>
               <h2 className="mt-5 text-lg font-semibold">{title}</h2>
