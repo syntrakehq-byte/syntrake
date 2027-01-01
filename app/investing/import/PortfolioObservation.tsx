@@ -11,6 +11,12 @@ const copy = {
   en: { run: "Analyse declaration", cutoff: "Data known by", fx: "Estimated declared balance", facts: "Global fact revisions collected", missing: "Unavailable", partial: "Partial coverage", positions: "Positions without verified quotes", saved: "Receipt retrieved. FX estimates are temporary.", error: "Could not retrieve the receipt. You can retry.", stale: "Stale quote" },
 };
 
+const valuationLabels={
+ pt:{total:"Total indicativo da declaração",notice:"Valores declarados sem confirmação da corretora. Os fechos diários podem ter atraso. Não usar como saldo disponível.",identity:"ISIN ou bolsa por confirmar",registry:"Registo indisponível",fx:"Câmbio em falta ou de outra data",incomplete:"Declaração incompleta",dates:"Fechos de datas diferentes",missing:"Faltam valores para calcular o total",refresh:"Atualizar análise"},
+ fr:{total:"Total indicatif déclaré",notice:"Déclaration non confirmée par le courtier. Les cours de clôture peuvent être différés. Ce montant ne représente pas un solde disponible.",identity:"ISIN ou place à confirmer",registry:"Registre indisponible",fx:"Change absent ou de date différente",incomplete:"Déclaration incomplète",dates:"Dates de clôture différentes",missing:"Valeurs manquantes pour le total",refresh:"Actualiser l’analyse"},
+ en:{total:"Indicative declared total",notice:"Holdings are unconfirmed by the broker. Daily closes may be delayed. Do not treat this as available funds.",identity:"ISIN or venue unconfirmed",registry:"Registry unavailable",fx:"Missing or misaligned FX rate",incomplete:"Incomplete declaration",dates:"Different closing dates",missing:"Missing values prevent a total",refresh:"Refresh analysis"}
+};
+const minor=z.string().regex(/^[0-9]+$/).nullable();
 const responseSchema = z.object({
   receipt: z.object({
     cutoff: z.iso.datetime(),
@@ -22,6 +28,10 @@ const responseSchema = z.object({
         paginationComplete: z.boolean(), facts: z.array(z.object({ factRevisionId: z.string().min(1) })).nullable() }),
     }),
   }),
+  transientValuation:z.object({
+    reason:z.enum(["INDICATIVE","DATES","MISSING","INCOMPLETE"]),totalMinor:minor,marketDate:z.iso.date().nullable(),
+    lines:z.array(z.object({isin:z.string(),mic:z.string(),minor,marketDate:z.iso.date().nullable(),reason:z.string()}))
+  }).nullish(),
   transientEstimates: z.array(z.object({
     currency: currencyCode, status: z.enum(["INDICATIVE","BASE_CURRENCY","STALE","UNAVAILABLE"]),
     estimatedMinor: z.string().regex(/^\d+$/).nullable(),
@@ -66,6 +76,13 @@ export default function PortfolioObservation({ lang, portfolioId, snapshotId }: 
   </div>;
   const coverage = result.receipt.coverage;
   const news = coverage.globalNews;
+  const v=result.transientValuation,labels=valuationLabels[lang];
+  function lineReason(code:string){
+    if(code==="STALE")return t.stale;
+    if(code==="REGISTRY_UNAVAILABLE")return labels.registry;
+    if(code==="FX_UNALIGNED")return labels.fx;
+    return code==="QUOTE_UNAVAILABLE"?t.missing:labels.identity;
+  }
   return <div className="mt-4 space-y-2" role="status">
     <p>{t.cutoff} <time dateTime={result.receipt.cutoff}>{new Date(result.receipt.cutoff).toLocaleString(lang, {timeZone:"UTC"})} UTC</time></p>
     {result.transientEstimates === null && <p>{t.saved}</p>}
@@ -74,6 +91,17 @@ export default function PortfolioObservation({ lang, portfolioId, snapshotId }: 
     }</p>)}
     <p>{t.facts} · {news.facts?.length ?? t.missing}
       {news.status !== "UNAVAILABLE" && (news.status === "PARTIAL" || !news.paginationComplete) && " · " + t.partial}</p>
-    <p>{t.positions} · {coverage.unresolvedPositions}</p>
+    {v?<section className="space-y-2 border-t border-slate-700 pt-3">
+      <p className="font-semibold">{labels.total} · {v.totalMinor!==null?amount(v.totalMinor,coverage.baseCurrency,lang):
+       v.reason==="INCOMPLETE"?labels.incomplete:v.reason==="DATES"?labels.dates:labels.missing}
+       {v.totalMinor!==null&&v.marketDate&&" · "+v.marketDate}</p>
+      <p>{labels.notice}</p>
+      <ul className="max-h-72 overflow-auto">{v.lines.map((line,i)=><li key={i} className="flex flex-wrap justify-between gap-2 py-1">
+       <span>{line.isin} · {line.mic}</span><span>{line.minor===null?lineReason(line.reason):
+         amount(line.minor,coverage.baseCurrency,lang)+" · "+line.marketDate}</span>
+      </li>)}</ul>
+    </section>:<p>{t.positions} · {coverage.unresolvedPositions}</p>}
+    <button type="button" className="text-sky-300 underline" disabled={state==="pending"}
+      onClick={()=>{observationId.current=null;setResult(null);void observe();}}>{labels.refresh}</button>
   </div>;
 }
