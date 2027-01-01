@@ -37,6 +37,8 @@ export function assessConditionalPortfolioRisk(input:{
  const c=parsed.data;
  if(c.asOf>c.observedAt||c.startDate>=c.endDate||c.endDate>=c.asOf.slice(0,10)||
  dayDiff(c.endDate,c.startDate)>1460||dayDiff(c.asOf.slice(0,10),c.endDate)>7)return unavailable("RISK_WINDOW_INVALID");
+ const clock=z.object({observedAt:time}).safeParse(input.construction.context);
+ if(!clock.success||clock.data.observedAt!==c.observedAt)return unavailable("RISK_OBSERVATION_CLOCK_MISMATCH");
  const portfolio=constructConditionalPortfolio(input.construction,input.candidateWeights);
  if(portfolio.status!=="CONDITIONAL_RESEARCH")return unavailable("PORTFOLIO_UNAVAILABLE");
  if(portfolio.asOf!==c.asOf||portfolio.weights.length>50||input.series.length!==portfolio.weights.length)return unavailable("PORTFOLIO_OR_COVERAGE_MISMATCH");
@@ -52,7 +54,7 @@ export function assessConditionalPortfolioRisk(input:{
  const aligned=series.map(r=>{if(!r||r.status!=="AVAILABLE")throw Error("UNAVAILABLE");return r;});
  const dates=aligned[0].points.map(p=>p.marketDate);
  if(dates.length-1<c.minimumPairedReturns||dates[0]<c.startDate||dates[dates.length-1]>c.endDate||
- dayDiff(dates[0],c.startDate)>7||dayDiff(c.endDate,dates[dates.length-1])>7||
+ dayDiff(c.asOf.slice(0,10),dates[dates.length-1])>7||dayDiff(dates[0],c.startDate)>7||dayDiff(c.endDate,dates[dates.length-1])>7||
  dates.some((d,i)=>i>0&&dayDiff(d,dates[i-1])>7))return unavailable("INSUFFICIENT_OR_STALE_SESSIONS");
  if(aligned.some(r=>r.points.length!==dates.length||r.points.some((p,i)=>p.marketDate!==dates[i])))return unavailable("EXACT_SESSION_ALIGNMENT_REQUIRED");
  if(input.series.some(s=>s.history.request.startDate!==c.startDate||s.history.request.endDate!==c.endDate))return unavailable("REQUEST_WINDOW_MISMATCH");
@@ -124,6 +126,14 @@ export function assessConditionalPortfolioRisk(input:{
   varianceContribution:round(weights[i]*sigmaW[i]),
   shareOfPortfolioVariance:round(weights[i]*sigmaW[i]/variance),
   totalReturnRevisionId:aligned[i].revisionId}));
+ // Initial direct equity exposures only. Each scenario independently wipes out
+ // one issuer, with cash, other securities and ETF units held unchanged.
+ const directIssuerStress={
+  scenario:"ISOLATED_DIRECT_EQUITY_TOTAL_LOSS" as const,
+  losses:portfolio.directIssuerWeights.map(w=>({issuerId:w.issuerId,lossBps:w.weightBps})),
+  worstLossBps:portfolio.directIssuerWeights.length?Math.max(...portfolio.directIssuerWeights.map(w=>w.weightBps)):null,
+  indirectExposure:"UNVERIFIED" as const,probability:null,
+ };
  const breaches:string[]=[];
  if(volatility*10000>c.maxAnnualizedVolatilityBps)breaches.push("HISTORICAL_VOLATILITY_LIMIT");
  if(drawdown*10000>c.maxHistoricalDrawdownBps)breaches.push("HISTORICAL_DRAWDOWN_LIMIT");
@@ -137,6 +147,7 @@ export function assessConditionalPortfolioRisk(input:{
  annualizedSampleCovariance:covariance.map(row=>row.map(round)),buyAndHold,robustHistoricalRisk};
  const result={status:"CONDITIONAL_RESEARCH" as const,authority:"NONE" as const,method:"ALIGNED_GROSS_TOTAL_RETURN_DUAL_PATH_RISK_V2" as const,
  accountId:portfolio.accountId,mandateRevisionId:portfolio.mandateRevisionId,portfolioRevisionId:portfolio.revisionId,
+ directIssuerStress,riskContextDigest:hash({...c,approvedRightsPolicyIds:[...new Set(c.approvedRightsPolicyIds)].sort()}),
  riskReviewEvidenceId:c.riskReviewEvidenceId,asOf:c.asOf,currency:portfolio.baseCurrency,
  startDate:dates[0],endDate:dates[dates.length-1],pairedReturns:n,annualizationSessions:c.annualizationSessions,
  cashWeightBps:portfolio.cashWeightBps,cashModel:c.cashModel,metrics,breaches,

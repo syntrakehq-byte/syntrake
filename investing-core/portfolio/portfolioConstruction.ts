@@ -2,13 +2,15 @@ import {createHash} from "node:crypto";
 import {z} from "zod";
 import {currencyCode} from "../domain/money";
 
+// UUID case must not split an instrument or issuer into distinct exposures.
+const uuid=z.uuid().transform(value=>value.toLowerCase());
 const id=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const instant=z.iso.datetime({precision:3}),bps=z.number().int().min(0).max(10000);
 const assetClass=z.enum(["EQUITY","FIXED_INCOME","CASH"]);
 const securityClass=z.enum(["EQUITY","FIXED_INCOME"]);
-const contextSchema=z.object({accountId:z.uuid(),profileRevisionId:id,asOf:instant,observedAt:instant}).strict();
+const contextSchema=z.object({accountId:uuid,profileRevisionId:id,asOf:instant,observedAt:instant}).strict();
 export const portfolioResearchPolicySchema=z.object({
- accountId:z.uuid(),profileRevisionId:id,mandateRevisionId:id,reviewEvidenceId:id,
+ accountId:uuid,profileRevisionId:id,mandateRevisionId:id,reviewEvidenceId:id,
  scope:z.literal("REVIEWED_RESEARCH_POLICY"),baseCurrency:currencyCode,
  validFrom:instant,validUntil:instant,
  method:z.enum(["STRATEGIC_EQUAL_WITHIN_CLASS","EQUAL_WEIGHT_WITH_CASH_RESERVE"]),
@@ -17,9 +19,9 @@ export const portfolioResearchPolicySchema=z.object({
  maxSingleInstrumentBps:bps,maxDirectIssuerBps:bps,maxSingleFundBps:bps
 }).strict();
 const universeSchema=z.object({
- accountId:z.uuid(),profileRevisionId:id,mandateRevisionId:id,revisionId:id,asKnownAt:instant,
+ accountId:uuid,profileRevisionId:id,mandateRevisionId:id,revisionId:id,asKnownAt:instant,
  scope:z.literal("REVIEWED_RESEARCH_UNIVERSE"),
- instruments:z.array(z.object({instrumentId:z.uuid(),listingId:z.uuid(),issuerId:z.uuid(),
+ instruments:z.array(z.object({instrumentId:uuid,listingId:uuid,issuerId:uuid,
  kind:z.enum(["EQUITY","ETF"]),assetClass:securityClass,currency:currencyCode,
  identityEvidenceId:id,eligibilityReviewId:id}).strict()).min(1).max(200)
 }).strict();
@@ -68,7 +70,7 @@ export function constructConditionalPortfolio(input:{context:unknown;policy:unkn
  }
  weights.sort((a,b)=>a.instrumentId.localeCompare(b.instrumentId));
  if(candidateWeights!==undefined){
-  const supplied=z.array(z.object({instrumentId:z.uuid(),weightBps:bps}).strict()).min(1).max(200).safeParse(candidateWeights);
+  const supplied=z.array(z.object({instrumentId:uuid,weightBps:bps}).strict()).min(1).max(200).safeParse(candidateWeights);
   if(!supplied.success||supplied.data.length!==weights.length||
     new Set(supplied.data.map(w=>w.instrumentId)).size!==weights.length||
     weights.some(w=>!supplied.data.some(v=>v.instrumentId===w.instrumentId)))return unavailable("CANDIDATE_WEIGHT_IDENTITY_MISMATCH");
@@ -92,7 +94,7 @@ export function constructConditionalPortfolio(input:{context:unknown;policy:unkn
   return unavailable("ASSET_CLASS_LIMIT_BREACH");
  const result={status:"CONDITIONAL_RESEARCH" as const,authority:"NONE" as const,method:candidateWeights===undefined?m.method:"REVIEWED_CANDIDATE_WEIGHTS" as const,
  accountId:x.accountId,profileRevisionId:x.profileRevisionId,mandateRevisionId:m.mandateRevisionId,
- reviewEvidenceId:m.reviewEvidenceId,universeRevisionId:v.revisionId,asOf:x.asOf,baseCurrency:m.baseCurrency,
+ policyDigest:hash(m),universeAsKnownAt:v.asKnownAt,reviewEvidenceId:m.reviewEvidenceId,universeRevisionId:v.revisionId,asOf:x.asOf,baseCurrency:m.baseCurrency,
  weights,classWeights,cashWeightBps:m.cashTargetBps,
  directIssuerWeights:[...direct.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([issuerId,weightBps])=>({issuerId,weightBps})),
  expectedReturn:null,volatility:null,covariance:null,orders:null,executionEligibility:"UNAVAILABLE" as const,

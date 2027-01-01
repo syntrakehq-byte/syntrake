@@ -263,3 +263,21 @@ test("linear lower-bound allocation preserves issuer concentration and strategic
  assert.equal(constructConditionalPortfolio(construction,r.optimalityDiagnostic.linearMinimizer).status,"CONDITIONAL_RESEARCH");
  assert.ok(r.optimalityDiagnostic.numericalGapUpperEstimate>=0);
 });
+
+test("stress aggregates all direct share classes and remains separate from historical limits",()=>{
+ const shared={...universe,instruments:instruments.map(w=>({...w,issuerId:uuid(30)}))};
+ const r=assessConditionalPortfolioRisk({...input,construction:{context,policy:{...policy,maxDirectIssuerBps:9000},universe:shared}});
+ assert.ok(r.status==="CONDITIONAL_RESEARCH");
+ assert.deepEqual(r.directIssuerStress.losses,[{issuerId:uuid(30),lossBps:9000}]);
+ assert.equal(r.directIssuerStress.worstLossBps,9000);
+ assert.equal(r.executionEligibility,"UNAVAILABLE");
+});
+test("risk and construction use one observation clock and audit unchanged outcomes under different limits",()=>{
+ const changed=assessConditionalPortfolioRisk({...input,context:{...input.context,observedAt:"2026-12-05T12:00:00.001Z"}});
+ assert.ok(changed.status==="UNAVAILABLE");
+ assert.equal(changed.reason,"RISK_OBSERVATION_CLOCK_MISMATCH");
+ const a=assessConditionalPortfolioRisk(input);
+ const b=assessConditionalPortfolioRisk({...input,context:{...input.context,maxHistoricalDrawdownBps:9999}});
+ assert.ok(a.status==="CONDITIONAL_RESEARCH"&&b.status==="CONDITIONAL_RESEARCH");
+ assert.notEqual(a.revisionId,b.revisionId);
+});

@@ -41,3 +41,20 @@ test("candidate weights are independently constrained by baseline class totals a
  assert.equal(constructConditionalPortfolio(input,candidate.map((w,i)=>({...w,weightBps:[4001,2000,2999][i]}))).status,"UNAVAILABLE");
  assert.equal(constructConditionalPortfolio(input,candidate.map((w,i)=>({...w,weightBps:[3500,2500,3000][i]}))).status,"UNAVAILABLE");
 });
+
+test("case variants cannot split issuer caps or duplicate an instrument or listing",()=>{
+ const id="abcdefab-0000-4000-8000-000000000001";
+ for(const key of ["issuerId","listingId","instrumentId"]){
+  const instruments=universe.instruments.map((w,i)=>i===2?w:{...w,[key]:i?id.toUpperCase():id});
+  const result=constructConditionalPortfolio({...input,universe:{...universe,instruments}});
+  assert.equal(result.status,"UNAVAILABLE");
+  if(result.status==="UNAVAILABLE")assert.equal(result.reason,key==="issuerId"?"DIRECT_ISSUER_LIMIT_BREACH":"DUPLICATE_INSTRUMENT_OR_LISTING");
+ }
+});
+test("policy change alters audit revision even when weights stay fixed",()=>{
+ const a=constructConditionalPortfolio(input);
+ const b=constructConditionalPortfolio({...input,policy:{...policy,maxSingleInstrumentBps:3999}});
+ assert.ok(a.status==="CONDITIONAL_RESEARCH"&&b.status==="CONDITIONAL_RESEARCH");
+ assert.deepEqual(a.weights,b.weights);
+ assert.notEqual(a.revisionId,b.revisionId);
+});
