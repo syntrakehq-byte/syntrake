@@ -1,3 +1,4 @@
+import {reviewListedPage,type ListedReviewReader} from "../investing-core/intelligence/opportunityReview";
 import {researchListedIssuerPage} from "../investing-core/intelligence/issuerResearch";
 import {readOriginalAnnual} from "./read-original-annual";
 import {OPENFIGI_POLICY} from "../market-data-core/openFigiEvidence";
@@ -10,7 +11,7 @@ type Cursor=NonNullable<Sources[3]["cursor"]>;
  * with the page before committing the next cursor. No client-supplied evidence. */
 export async function* runListedIssuerResearch(
  sec:Sources[0],nasdaq:Sources[1],nyse:Sources[2],
- options:{userAgent:string;pages:number;cursor?:Cursor;signal?:AbortSignal}
+ options:{userAgent:string;pages:number;readReview?:ListedReviewReader;cursor?:Cursor;signal?:AbortSignal}
 ){
  if(!Number.isSafeInteger(options.pages)||options.pages<1||options.pages>10)
    throw Error("ISSUER_RUN_BUDGET_INVALID");
@@ -37,7 +38,9 @@ export async function* runListedIssuerResearch(
    }
    options.signal?.throwIfAborted();
    const next=result.nextCursor?{...result.nextCursor}:null;
-   yield result;
+   const decisions=await reviewListedPage(result,options.readReview);
+   options.signal?.throwIfAborted();
+   yield {...result,decisions};
    if(!next)return;
    cursor=next;
  }

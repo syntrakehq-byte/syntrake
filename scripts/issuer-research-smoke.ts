@@ -57,6 +57,9 @@ async function main(){
  await new Promise(resolve=>setTimeout(resolve,2500));
  for await(const result of runListedIssuerResearch(sec,directory,nyse,{userAgent,pages:2})){
   assert.equal(result.rows.length,4);
+  assert.equal(result.decisions.length,result.rows.length);
+  assert.ok(result.decisions.every(d=>d.status==="BLOCKED"&&d.orders===null&&d.decision==="ABSTAIN"));
+  console.log("LISTED_RESEARCH_DECISIONS",JSON.stringify(result.decisions));
   const c=result.coverage;
   assert.equal(c.processed,c.complete+c.partial+c.blocked);
   console.log("LISTED_COVERAGE",JSON.stringify(c));

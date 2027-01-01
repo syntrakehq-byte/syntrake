@@ -39,6 +39,13 @@ export function assessReviewedOpportunity(input:{
   const baseline=reviewOpportunity(reviewed);
   if(baseline.status!=="RESEARCH_ONLY")return stop(baseline.reason);
   if(baseline.sensitivity.coverage!=="COMPLETE")return stop("INCOMPLETE_STRESS_COVERAGE");
+  const source=input.opportunity;
+  if(source.annualEvidence!==reviewed.annualEvidence||source.quoteEvidence!==reviewed.quoteEvidence||
+     source.capitalEvidence!==reviewed.capitalEvidence){
+   const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+   if(!same(source.annualEvidence,reviewed.annualEvidence)||!same(source.quoteEvidence,reviewed.quoteEvidence)||
+      !same(source.capitalEvidence,reviewed.capitalEvidence))return stop("VALUATION_EVIDENCE_MISMATCH");
+  }
   const opportunity={...input.opportunity,annualEvidence:reviewed.annualEvidence,
    quoteEvidence:reviewed.quoteEvidence,capitalEvidence:reviewed.capitalEvidence};
   const analysis=evaluateOpportunityResearch(opportunity);
@@ -67,6 +74,8 @@ export function assessReviewedOpportunity(input:{
   const review=reviewConditionalDecision(args,proposal);
   if(review.status!=="NUMERICAL_CROSSCHECK_PASS")return stop(review.reason);
   const action=review.conditionalAction;
+  if(action==="SELL_RESEARCH"&&baseline.sensitivity.stress.some(s=>s.status!=="CALCULATED"||Number(s.high)>=Number(b.marketPrice)))
+   return stop("EXIT_NOT_CONFIRMED_ACROSS_STRESS");
   if((action==="BUY_RESEARCH"&&baseline.conclusion!=="DISCOUNT_SURVIVES_STRESS")||
      (action==="SELL_RESEARCH"&&baseline.conclusion!=="ABOVE_OPTIMISTIC_VALUE")||
      (action==="HOLD_RESEARCH"&&baseline.conclusion!=="WITHIN_ESTIMATED_RANGE"&&baseline.conclusion!=="DISCOUNT_SURVIVES_STRESS"))
@@ -75,4 +84,71 @@ export function assessReviewedOpportunity(input:{
     baseline,analysis,proposal,review};
   return {...report,revisionId:"sha256:"+createHash("sha256").update(JSON.stringify(report)).digest("hex")};
  }catch{return stop("INVALID_RESEARCH_INPUT");}
+}
+
+import {statementSchema} from "../../market-data-core/annualStatement";
+import type {researchListedIssuerPage} from "./issuerResearch";
+type Page=Awaited<ReturnType<typeof researchListedIssuerPage>>;
+type Candidate=Page["rows"][number];
+type Inputs=Parameters<typeof assessReviewedOpportunity>[0];
+export type ListedReviewReader=(key:{cik:string;ticker:string;mic:string;accession:string;
+ annualRevisionIds:readonly string[];asOf:string})=>Promise<Inputs|null>;
+
+// A screened ticker is never an instrument identifier. Reconcile both periods
+// with the canonical statements and recheck the FIGIs before reporting a rule.
+export function matchScreenedFiling(input:Inputs,key:{cik:string;ticker:string;mic:string;accession:string;
+ annualRevisionIds:readonly string[];instrumentFigi:string;listingFigi:string}){
+ const {reviewed,opportunity}=input;
+ const checked=reviewOpportunity(reviewed);
+ if(checked.status!=="RESEARCH_ONLY")return false;
+ const v=checked.valuation;
+ const identity=reviewed.registry.find(i=>i.issuerRef===v.issuerId&&i.instrumentRef===v.instrumentId&&i.listingRef===v.listingId);
+ if(!identity||v.issuerCik!==key.cik||identity.listing.mic!==key.mic||identity.listing.ticker!==key.ticker||
+    key.annualRevisionIds.length!==2)return false;
+ for(const scope of ["LISTING","INSTRUMENT"] as const){
+  const ids=identity.identifiers.filter(x=>x.type==="FIGI"&&x.scope===scope&&v.identityEvidenceIds.includes(x.evidenceId));
+  if(ids.length!==1||ids[0].value!==(scope==="LISTING"?key.listingFigi:key.instrumentFigi))return false;
+ }
+ return [reviewed.annualEvidence,opportunity.priorAnnualEvidence].every((raw,index)=>{
+  const e=raw as {value:unknown;sourceRefs?:{originalSourceId:string}[]};
+  const item=statementSchema.safeParse(e?.value);
+  if(!item.success||item.data.issuerId!==v.issuerId||e.sourceRefs?.length!==1||
+    e.sourceRefs[0].originalSourceId!==key.accession)return false;
+  const {issuerId:_,...facts}=item.data;
+  return "sha256:"+createHash("sha256").update(JSON.stringify([key.cik,key.accession,facts])).digest("hex")===key.annualRevisionIds[index];
+ });
+}
+
+export async function reviewListedPage(page:Page,read?:ListedReviewReader,clock:()=>Date=()=>new Date()){
+ const queue=page.researchQueue;
+ async function review(row:Candidate){
+  const task=queue.queue?.find(t=>t.cik===row.cik&&t.ticker===row.ticker);
+  const block=(reason:string)=>({ticker:row.ticker,cik:row.cik,status:"BLOCKED" as const,reason,
+    conditionalAction:null,decision:"ABSTAIN" as const,authority:"NONE" as const,orders:null,allocation:null});
+  const f=row.financials,figi=row.identityEvidence.figi;
+  if(!f||!figi||row.identityEvidence.reason!=="SUPPORTING_MATCH")return block(row.status);
+  if(!task||task.stage!=="VALUATION_RESEARCH")return block(task?.reason??"QUEUE_UNAVAILABLE");
+  if(f.thesis.status!=="RESEARCH_THESIS"||task.thesisRevisionId!==f.thesis.revisionId||
+    row.status!=="RESEARCH_METRICS_AVAILABLE")return block("INCOMPLETE_SCREENING_EVIDENCE");
+  if(f.industryApplicability.status==="UNAVAILABLE"||f.industryApplicability.dcfApplicability==="SPECIALIZED_MODEL_REQUIRED")
+   return block("SECTOR_MODEL_REVIEW_REQUIRED");
+  if(!read)return block("REVIEWED_INPUTS_REQUIRED");
+  const key={cik:row.cik,ticker:row.ticker,mic:row.mic,accession:f.accession,annualRevisionIds:f.revisionIds,asOf:f.observedAt};
+  try{
+   const fresh=()=>{const age=clock().getTime()-Date.parse(f.apiObservedAt);return age>=0&&age<=300000;};
+   if(!fresh())return block("SCREENING_WINDOW_EXPIRED");
+   const evidence=await read(key);
+   if(!evidence)return block("REVIEWED_INPUTS_REQUIRED");
+   if(!fresh()||!matchScreenedFiling(evidence,{...key,instrumentFigi:figi.shareClassFIGI,listingFigi:figi.figi}))
+    return block("SCREENING_LINEAGE_MISMATCH");
+   const result=assessReviewedOpportunity(evidence);
+   if(result.status==="BLOCKED")return block(result.reason);
+   const at=Date.parse(result.analysis.asOf);
+   if(at<Date.parse(f.observedAt)||at>clock().getTime())return block("REVIEW_OUTSIDE_WINDOW");
+   return {ticker:row.ticker,cik:row.cik,...result};
+  }catch{return block("REVIEW_UNAVAILABLE");}
+ }
+ const results=[];
+ for(const row of page.rows)results.push(await review(row));
+ return results;
 }

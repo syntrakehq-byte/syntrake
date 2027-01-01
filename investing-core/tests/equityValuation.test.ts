@@ -1,4 +1,6 @@
-import {reviewOpportunity,assessReviewedOpportunity} from "../intelligence/opportunityReview";
+import {createHash} from "node:crypto";
+import {statementSchema} from "../../market-data-core/annualStatement";
+import {reviewOpportunity,assessReviewedOpportunity,matchScreenedFiling} from "../intelligence/opportunityReview";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { evaluateCommonEquity,evaluateResolvedSecCommonEquity,readResolvedSecFundamentals } from "../intelligence/equityValuation";
@@ -250,6 +252,21 @@ test("decision rules distinguish conditional buy, hold and sell while all real a
  const combined={...opportunity,annualEvidence:secAnnual,quoteEvidence:reviewed.quoteEvidence,
   priorAnnualEvidence:{...prior,sourceRefs:secAnnual.sourceRefs,rights:secAnnual.rights},
   context:{...opportunity.context,annualPolicyId:SEC_ANNUAL_POLICY,approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,"assumptions","capital-policy","quote-policy"]}};
+ const instrumentFigi="BBG001S5N8V8",listingFigi="BBG000B9XRY4";
+ const mapped={...identity,identifiers:identity.identifiers.map(e=>e.scope==="INSTRUMENT"?{...e,type:"FIGI" as const,value:instrumentFigi}:e)};
+ const mappedInputs={reviewed:{...reviewed,registry:[mapped]},policy,opportunity:combined};
+ const cik="0000320193";
+ const annualRevisionIds=[secAnnual,combined.priorAnnualEvidence].map(e=>{
+  const {issuerId:_,...facts}=statementSchema.parse(e.value);
+  return "sha256:"+createHash("sha256").update(JSON.stringify([cik,accession,facts])).digest("hex");
+ });
+ const key={cik,ticker:"TEST",mic:"XNAS",accession,instrumentFigi,listingFigi,annualRevisionIds};
+ assert.equal(matchScreenedFiling(mappedInputs,key),true);
+ for(const mismatch of [{mic:"XNYS"},{ticker:"OTHER"},{listingFigi:instrumentFigi},{cik:"0000000001"},
+    {instrumentFigi:listingFigi},{annualRevisionIds:[...annualRevisionIds].reverse()},{accession:"0000320193-26-000002"}]){
+  assert.equal(matchScreenedFiling(mappedInputs,{...key,...mismatch}),false);
+ }
+ assert.equal(assessReviewedOpportunity({...mappedInputs,opportunity:{...combined,quoteEvidence:quote}}).status,"BLOCKED");
  const paired=assessReviewedOpportunity({reviewed,policy,opportunity:combined});
  assert.equal(paired.status,"CROSSCHECKED_RESEARCH","reason" in paired?paired.reason:undefined);
  assert.equal(paired.conditionalAction,"BUY_RESEARCH");
