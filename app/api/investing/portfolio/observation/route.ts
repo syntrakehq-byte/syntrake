@@ -25,7 +25,7 @@ function reply(status: number, data: unknown) {
 // This entry point cannot backdate a newly observed price to a historic market date.
 export async function POST(request: Request) {
   const env = process.env;
-  if (!isPortfolioObservationReady(env))
+  if (!isPortfolioObservationReady(env) || !env.INVESTING_OBSERVATION_APPROVED_SHA)
     return reply(404, { error: "NOT_FOUND" });
   const url = new URL(request.url);
   if (request.headers.get("origin") !== url.origin) return reply(403, { error: "ORIGIN_INVALID" });
@@ -61,7 +61,7 @@ export async function POST(request: Request) {
       const q=await readCanonicalSecDailyClose({candidate:route.candidate,registry:route.registry,
         approvedPolicyIds:[...route.approvedRegistryPolicyIds,"market-authenticated-readthrough"],
         asOf:started,env,checkoutSha:env.VERCEL_GIT_COMMIT_SHA??""});
-      if(q.status!=="AVAILABLE"||!q.rights.display||q.rights.policyId!=="market-authenticated-readthrough"||
+      if(q.status!=="AVAILABLE"||q.quality.coverage!=="FULL"||q.quality.flags.some(flag=>flag!=="LATENCY_NOT_VERIFIED")||!q.rights.display||q.rights.policyId!=="market-authenticated-readthrough"||
         q.rights.retentionUntil!==null)return null;
       return q;
     });

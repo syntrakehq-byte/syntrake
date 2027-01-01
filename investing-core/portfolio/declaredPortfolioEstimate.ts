@@ -17,18 +17,35 @@ const decimal=(s:string)=>{
  return n>0n?{n,d:10n**BigInt(b.length)}:null;
 };
 const blocked=(reason:string)=>({reason,minor:null,marketDate:null});
+// Index the server-owned registry once per pass. Keep every matching route so
+// ambiguity is still rejected. Never send the declared ISIN to a provider.
+function localResolver(routes:Routes,at:string){
+ const index=new Map<string,Routes[number][]>();
+ for(const route of routes){
+  const ids=new Set(route.registry.flatMap(i=>i.identifiers.filter(x=>x.type==="ISIN").map(x=>x.value)));
+  for(const id of ids){
+   const rows=index.get(id)??[];rows.push(route);index.set(id,rows);
+  }
+ }
+ return (line:Snapshot["positions"][number])=>{
+  const rows=index.get(line.isin);
+  if(!rows&&routes.length)return {status:"UNAVAILABLE" as const,reason:"ISIN_EVIDENCE_REQUIRED" as const};
+  return resolveDeclaredPosition(line,rows??[],at);
+ };
+}
 export function estimateDeclaration(snapshot:Snapshot,cutoff:string,routes:Routes,quotes:ReadonlyMap<string,Close>,
  fx:(currency:string)=>DynamicMarketQuote|null|undefined){
  const base=snapshot.baseCurrency,at=Date.parse(cutoff);
  if(!Number.isFinite(at)||new Date(at).toISOString()!==cutoff)throw Error("INVALID_CUTOFF");
+ const resolve=localResolver(routes,cutoff);
  function position(line:Snapshot["positions"][number]){
-  const m=resolveDeclaredPosition(line,routes,cutoff);
+  const m=resolve(line);
   if(m.status!=="IDENTITY_RESOLVED")return blocked(m.reason);
   const q=quotes.get(m.listingId);
   if(!q||q.instrumentId!==m.instrumentId||q.issuerId!==m.issuerId||q.listingId!==m.listingId||
    q.symbol!==m.route.candidate.listing?.ticker||q.currency!==line.quoteCurrency||q.mic!==line.mic||
    q.priceType!=="DAILY_CLOSE"||!q.identityEvidenceIds.length||
-   !q.identityEvidenceIds.every(id=>m.identityEvidenceIds.includes(id)))return blocked("QUOTE_UNAVAILABLE");
+   !q.identityEvidenceIds.every(id=>m.identityEvidenceIds.includes(id)&&m.route.registry.some(i=>i.listingRef===m.listingId&&i.identifiers.some(e=>e.evidenceId===id&&e.scope==="LISTING"&&e.listingRef===m.listingId))))return blocked("QUOTE_UNAVAILABLE");
   const observed=Date.parse(q.observedAt);
   if(!validMarketDate(q.marketDate)||!Number.isFinite(observed)||new Date(observed).toISOString()!==q.observedAt||
     observed>at||at-observed>300000||q.marketDate>=q.observedAt.slice(0,10)||
@@ -64,8 +81,9 @@ export function estimateDeclaration(snapshot:Snapshot,cutoff:string,routes:Route
 export async function collectCloses(snapshot:Snapshot,routes:Routes,at:string,
  read:(route:Match["route"])=>Promise<Close|null>){
  const out=new Map<string,Close>(),targets=new Map<string,Match["route"]>();
+ const resolve=localResolver(routes,at);
  for(const line of snapshot.positions){
-  const m=resolveDeclaredPosition(line,routes,at);
+  const m=resolve(line);
   if(m.status==="IDENTITY_RESOLVED")targets.set(m.listingId,m.route);
  }
  for(const [id,route] of targets){

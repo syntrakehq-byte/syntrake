@@ -74,3 +74,19 @@ test("fractional units and FX round once, with no private fields crossing into q
   assert.equal(estimateDeclaration(snapshot,asOf,approved,new Map([[close.listingId,{...close,...patch}]]),()=>rate).totalMinor,null);
  }
 });
+
+test("valuation preserves ambiguity, rejects substituted evidence and reports cash separately",async()=>{
+ const quotes=new Map([[close.listingId,close]]);
+ const duplicate=estimateDeclaration(snapshot,asOf,[...approved,...approved],quotes,()=>rate);
+ assert.equal(duplicate.lines[0].reason,"AMBIGUOUS_LISTING");
+ assert.equal(duplicate.totalMinor,null);
+ const wrong=new Map([[close.listingId,{...close,identityEvidenceIds:[evidence.evidenceId]}]]);
+ assert.equal(estimateDeclaration(snapshot,asOf,approved,wrong,()=>rate).totalMinor,null);
+ const cash={...snapshot,positions:[]};
+ assert.equal(estimateDeclaration(cash,asOf,[],new Map(),()=>null).totalMinor,"100");
+ const more={...snapshot,cashBalances:[...snapshot.cashBalances,{currency:"GBP" as const,minor:500n,verification:"UNVERIFIED" as const}]};
+ const mixed=estimateDeclaration(more,asOf,approved,quotes,c=>c==="GBP"?{...rate,symbol:"GBP/EUR",marketDate:"2026-12-03"}:rate);
+ assert.equal(mixed.lines[0].minor,"1351");
+ assert.equal(mixed.reason,"DATES");
+ assert.equal(mixed.totalMinor,null);
+});
