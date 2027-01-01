@@ -16,6 +16,8 @@ async function main(){
  for(const row of r.rows){
   console.log("ISSUER_RESEARCH_LIVE",JSON.stringify(row));
   assert.ok(row.financials);assert.ok(row.financials.metrics.operatingMargin.value!==null);
+  assert.equal(row.financials.quality.authority,"NONE");
+  assert.equal(row.financials.factors.features?.find(f=>f.id==="OPERATING_MARGIN")?.value,row.financials.metrics.operatingMargin.value);
   assert.ok(row.financials.metrics.freeCashFlow.value!==null);
   assert.ok(row.financials.supplementaryMetrics.grossMargin.value!==null);
   assert.ok(row.financials.supplementaryMetrics.assetTurnover.value!==null);

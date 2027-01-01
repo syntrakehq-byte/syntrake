@@ -1,3 +1,5 @@
+import {describeFinancialQuality} from "./financialQuality";
+import {describeIssuerFactors} from "./factorResearch";
 import {assessSectorResearch} from "./sectorResearch";
 import {planIssuerPage} from "./issuerQueue";
 import {z} from "zod";
@@ -74,7 +76,14 @@ async function researchScreenedIssuerBatch(sec:SecIssuerSnapshot,candidates:read
       rows.push({...base,status:"RESEARCH_EVIDENCE_CONFLICT" as const,assessment,financials:null});
       continue;
     }
-    rows.push({...base,status,assessment,financials:{scope:e.scope,sectorResearch:assessSectorResearch(e,assessment.observedAt),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
+    const sector=e.industry;
+    const industry=sector.status==="REPORTED"&&sector.cik===e.cik&&sector.observedAt===e.observedAt
+      ?{system:"SEC_SIC",code:sector.sic,description:sector.description,sourceUri:sector.sourceUri,
+        observedAt:sector.observedAt,revisionId:sector.revisionId}:null;
+    const factors=describeIssuerFactors({cik:e.cik,industry,observedAt:e.observedAt,
+      reportingCurrency:e.current.reportingCurrency,accountingBasis:e.current.accountingBasis,
+      periodEnd:e.current.periodEnd,revisionIds:e.revisionIds,metrics},assessment.observedAt,options.approvedRightsPolicyIds);
+    rows.push({...base,status,assessment,financials:{scope:e.scope,quality:describeFinancialQuality(metrics),factors,sectorResearch:assessSectorResearch(e,assessment.observedAt),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
      observedAt:assessment.observedAt,apiObservedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,apiMetrics,metrics,originalReconciliation,annualCapitalResearch:analyzeReportedAnnualCapital(e.current,e.annualCapitalResearch,e.industry,{cik:e.cik,accession:e.accession,asOf:e.observedAt}),industry:e.industry,industryApplicability:assessIndustryMetricApplicability(e.industry,{cik:e.cik,asOf:e.observedAt}),cashFlowFactEvidence:e.cashFlowFactEvidence,productiveAssetCashFlow,supplementaryMetrics,supplementRevisionId:e.supplement.revisionId,capitalEfficiencyMetrics,capitalEfficiencyRevisionId:e.capitalEfficiency.revisionId,capitalInventory:e.capital,capitalNoteReconciliation:reconcileCapitalNoteEvidence(e.capital),projectionHistory:analyzeProjectionHistory(e.projectionHistory,e.observedAt),
       valuationReadiness:{status:"BLOCKED" as const,blockers:["CANONICAL_INSTRUMENT_AND_LISTING","APPROVED_CANONICAL_MARKET_QUOTE","REVIEWED_FCFF_ASSUMPTIONS",...(e.capital?e.capital.missingReview:["CURRENT_CAPITAL_EVIDENCE_UNAVAILABLE"])]}}});
    }catch{
