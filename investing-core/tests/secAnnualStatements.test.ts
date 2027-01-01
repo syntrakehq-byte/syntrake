@@ -351,3 +351,53 @@ test("SIC routes reported facts without confusing missing data, zero, conflict o
  const missing=normalizeSecIssuerAnnualResearch(company(),filings,mapping.cik,observedAt);
  assert.equal(assessSectorResearch(missing,observedAt).status,"UNAVAILABLE");
 });
+
+import {buildIssuerResearchThesis} from "../intelligence/issuerResearchThesis";
+test("issuer thesis preserves contradictory net income, missing leverage and evidence lineage",()=>{
+ const e=normalizeSecIssuerAnnualResearch(company(),filings,mapping.cik,observedAt);
+ const t=buildIssuerResearchThesis(e,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(t.status,"RESEARCH_THESIS");
+ assert.equal(t.hypothesis,"FUNDAMENTAL_CONCERNS_REQUIRE_REVIEW");
+ assert.equal(t.decision,"ABSTAIN");assert.equal(t.orders,null);assert.equal(t.intrinsicValue,null);
+ assert.equal(t.observations.find(x=>x.metric==="netMargin")?.evidence,"CONTRADICTS_HYPOTHESIS");
+ assert.equal(t.observations.find(x=>x.metric==="revenueGrowth")?.evidence,"SUPPORTS_HYPOTHESIS");
+ assert.equal(t.observations.find(x=>x.metric==="revenueGrowth")?.sourceRevisions.length,2);
+ assert.ok(t.criticalFindings.some(x=>x.code==="NET_DEBT_NOT_ESTABLISHED"));
+ assert.equal(t.reviewTriggers.length,4);
+ assert.equal(buildIssuerResearchThesis(e,observedAt,[]).status,"UNAVAILABLE");
+ assert.equal(buildIssuerResearchThesis(e,"2026-12-05T00:00:00.000Z",[SEC_ANNUAL_POLICY]).status,"UNAVAILABLE");
+ assert.equal(buildIssuerResearchThesis({...e,annualHistory:e.annualHistory.map((x,i)=>i===0?{...x,facts:{...x.facts,revenue:"2000"}}:x)},observedAt,[SEC_ANNUAL_POLICY]).status,"UNAVAILABLE");
+});
+test("profitable growth remains a research thesis, missing income and revenue stay unknown",()=>{
+ const x=company(),g=x.facts["us-gaap"];
+ const positive=normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":{...g,NetIncomeLoss:unit(fact(100,"2025-01-01"))}}},filings,mapping.cik,observedAt);
+ const t=buildIssuerResearchThesis(positive,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(t.status,"RESEARCH_THESIS");
+ assert.equal(t.hypothesis,"PROFITABLE_GROWTH_CASH_GENERATION_REQUIRES_VALUATION");
+ assert.equal(t.decision,"ABSTAIN");
+ const missing=normalizeSecIssuerAnnualResearch({...x,facts:{"us-gaap":{...g,NetIncomeLoss:unit(fact(100,"2025-01-01"),fact(101,"2025-01-01"))}}},filings,mapping.cik,observedAt);
+ const m=buildIssuerResearchThesis(missing,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(m.status,"RESEARCH_THESIS");assert.equal(m.hypothesis,"INSUFFICIENT_FUNDAMENTAL_EVIDENCE");
+ assert.equal(m.observations.find(o=>o.metric==="netMargin")?.value,null);
+});
+
+import {prioritizeIssuerResearch} from "../intelligence/issuerResearchQueue";
+test("prioritize real-fact research work without investment ranking, reject tampered or cross-issuer thesis",()=>{
+ const e=normalizeSecIssuerAnnualResearch(company(),filings,mapping.cik,observedAt);
+ const t=buildIssuerResearchThesis(e,observedAt,[SEC_ANNUAL_POLICY]);
+ assert.equal(t.status,"RESEARCH_THESIS");
+ const row={ticker:"AAA",cik:e.cik,financials:{observedAt,revisionIds:e.revisionIds,thesis:t}};
+ const source={secHash:"a".repeat(64),nasdaqHash:"b".repeat(64)};
+ const missing={ticker:"BBB",cik:"0000000001",financials:null};
+ const q=prioritizeIssuerResearch([missing,row],observedAt,source);
+ assert.equal(q.status,"RESEARCH_QUEUE");
+ assert.equal(q.queue[0].stage,"CRITICAL_REVIEW");assert.equal(q.queue[1].stage,"EVIDENCE_COLLECTION");assert.equal(q.investmentRanking,null);
+ assert.equal(q.eligibleCount,0);assert.ok(q.queue.every(x=>x.decision==="ABSTAIN"));
+ const stale=prioritizeIssuerResearch([row],"2026-12-04T20:06:00.000Z",source);
+ assert.equal(stale.status,"RESEARCH_QUEUE");assert.equal(stale.queue[0].stage,"EVIDENCE_COLLECTION");
+ const wrong=prioritizeIssuerResearch([{...row,cik:"0000000002"}],observedAt,source);
+ assert.equal(wrong.status,"RESEARCH_QUEUE");assert.equal(wrong.queue[0].reason,"THESIS_LINEAGE_OR_FRESHNESS_INVALID");
+ const tampered=prioritizeIssuerResearch([{...row,financials:{...row.financials,thesis:{...t,criticalFindings:[]}}}],observedAt,source);
+ assert.equal(tampered.status,"RESEARCH_QUEUE");assert.equal(tampered.queue[0].stage,"EVIDENCE_COLLECTION");
+ assert.equal(prioritizeIssuerResearch([row,row],observedAt,source).status,"UNAVAILABLE");
+});

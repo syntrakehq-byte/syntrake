@@ -1,3 +1,6 @@
+import {buildIssuerResearchThesis} from "./issuerResearchThesis";
+import {prioritizeIssuerResearch} from "./issuerResearchQueue";
+import {summarizeOpportunityDiscovery} from "./opportunityResearch";
 import {describeFinancialQuality} from "./financialQuality";
 import {describeIssuerFactors} from "./factorResearch";
 import {assessSectorResearch} from "./sectorResearch";
@@ -30,12 +33,18 @@ type ScreenedCandidate=Readonly<{ticker:string;cik:string;mic:"XNGS"|"XNYS"}>;
 export async function researchNasdaqIssuerBatch(sec:SecIssuerSnapshot,directory:NasdaqDirectory,options:ResearchOptions){
  const screen=screenNasdaqResearchUniverse(sec,directory,options.asOf);
  const result=await researchScreenedIssuerBatch(sec,screen.candidates,options);
- return {...result,secHash:screen.secHash,nasdaqHash:screen.nasdaqHash};
+ const at=(options.clock?.()??new Date()).toISOString();
+ const source={secHash:screen.secHash,nasdaqHash:screen.nasdaqHash};
+ return {...result,researchQueue:prioritizeIssuerResearch(result.rows,at,source),
+ opportunities:summarizeOpportunityDiscovery(result.rows,at,source),secHash:screen.secHash,nasdaqHash:screen.nasdaqHash};
 }
 export async function researchNyseIssuerBatch(sec:SecIssuerSnapshot,directory:OtherDirectory,options:ResearchOptions){
  const screen=screenNyseCommonStock(sec,directory,options.asOf);
  const result=await researchScreenedIssuerBatch(sec,screen.candidates,options);
- return {...result,secHash:sec.contentHash,nyseDirectoryHash:directory.contentHash};
+ const at=(options.clock?.()??new Date()).toISOString();
+ const source={secHash:sec.contentHash,nyseHash:directory.contentHash};
+ return {...result,secHash:sec.contentHash,nyseDirectoryHash:directory.contentHash,
+  researchQueue:prioritizeIssuerResearch(result.rows,at,source),opportunities:summarizeOpportunityDiscovery(result.rows,at,source)};
 }
 async function researchScreenedIssuerBatch(sec:SecIssuerSnapshot,candidates:readonly ScreenedCandidate[],options:ResearchOptions){
  time.parse(options.asOf);
@@ -76,6 +85,7 @@ async function researchScreenedIssuerBatch(sec:SecIssuerSnapshot,candidates:read
       rows.push({...base,status:"RESEARCH_EVIDENCE_CONFLICT" as const,assessment,financials:null});
       continue;
     }
+    const thesis=buildIssuerResearchThesis(e,assessment.observedAt,options.approvedRightsPolicyIds);
     const sector=e.industry;
     const industry=sector.status==="REPORTED"&&sector.cik===e.cik&&sector.observedAt===e.observedAt
       ?{system:"SEC_SIC",code:sector.sic,description:sector.description,sourceUri:sector.sourceUri,
@@ -83,7 +93,7 @@ async function researchScreenedIssuerBatch(sec:SecIssuerSnapshot,candidates:read
     const factors=describeIssuerFactors({cik:e.cik,industry,observedAt:e.observedAt,
       reportingCurrency:e.current.reportingCurrency,accountingBasis:e.current.accountingBasis,
       periodEnd:e.current.periodEnd,revisionIds:e.revisionIds,metrics},assessment.observedAt,options.approvedRightsPolicyIds);
-    rows.push({...base,status,assessment,financials:{scope:e.scope,quality:describeFinancialQuality(metrics),factors,sectorResearch:assessSectorResearch(e,assessment.observedAt),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
+    rows.push({...base,status,assessment,financials:{scope:e.scope,thesis,quality:describeFinancialQuality(metrics),factors,sectorResearch:assessSectorResearch(e,assessment.observedAt),reportingCurrency:e.current.reportingCurrency,periodEnd:e.current.periodEnd,
      observedAt:assessment.observedAt,apiObservedAt:e.observedAt,accession:e.accession,sourceUri:e.sourceUri,revisionIds:e.revisionIds,apiMetrics,metrics,originalReconciliation,annualCapitalResearch:analyzeReportedAnnualCapital(e.current,e.annualCapitalResearch,e.industry,{cik:e.cik,accession:e.accession,asOf:e.observedAt}),industry:e.industry,industryApplicability:assessIndustryMetricApplicability(e.industry,{cik:e.cik,asOf:e.observedAt}),cashFlowFactEvidence:e.cashFlowFactEvidence,productiveAssetCashFlow,supplementaryMetrics,supplementRevisionId:e.supplement.revisionId,capitalEfficiencyMetrics,capitalEfficiencyRevisionId:e.capitalEfficiency.revisionId,capitalInventory:e.capital,capitalNoteReconciliation:reconcileCapitalNoteEvidence(e.capital),projectionHistory:analyzeProjectionHistory(e.projectionHistory,e.observedAt),
       valuationReadiness:{status:"BLOCKED" as const,blockers:["CANONICAL_INSTRUMENT_AND_LISTING","APPROVED_CANONICAL_MARKET_QUOTE","REVIEWED_FCFF_ASSUMPTIONS",...(e.capital?e.capital.missingReview:["CURRENT_CAPITAL_EVIDENCE_UNAVAILABLE"])]}}});
    }catch{
@@ -110,10 +120,17 @@ export async function researchListedIssuerPage(sec:SecIssuerSnapshot,nasdaq:Nasd
   rows.push(...part.rows);
  }
  return {scope:"ISSUER_RESEARCH_ONLY" as const,authority:"NONE" as const,rows,
+  ...listedDiagnostics(rows,options,sec.contentHash,nasdaq.contentHash,nyse.contentHash),
   snapshot:page.snapshot,totalIssuers:page.total,nextCursor:page.next,
   coverage:{processed:rows.length,complete:rows.filter(r=>r.status==="RESEARCH_METRICS_AVAILABLE").length,
     partial:rows.filter(r=>r.status==="RESEARCH_METRICS_PARTIAL").length,
     blocked:rows.filter(r=>!r.financials).length,
     retry:rows.filter(r=>r.status==="FINANCIAL_EVIDENCE_UNAVAILABLE"||
       ("assessment" in r&&["DOCUMENT_UNAVAILABLE","OUTSIDE_RESEARCH_WINDOW"].includes(r.assessment.review))).map(r=>r.cik)}};
+}
+
+function listedDiagnostics(rows:Awaited<ReturnType<typeof researchScreenedIssuerBatch>>["rows"],options:ResearchOptions,secHash:string,nasdaqHash:string,nyseHash:string){
+ const at=(options.clock?.()??new Date()).toISOString();
+ const source={secHash,nasdaqHash,nyseHash};
+ return {researchQueue:prioritizeIssuerResearch(rows,at,source),opportunities:summarizeOpportunityDiscovery(rows,at,source)};
 }

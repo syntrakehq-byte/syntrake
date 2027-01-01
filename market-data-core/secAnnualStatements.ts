@@ -204,6 +204,7 @@ export function normalizeSecIssuerAnnualResearch(companyFacts:unknown,submission
     accession:e.filing.accn,filingAcceptedAt:e.filing.acceptedAt,
     sourceUri:"https://www.sec.gov/Archives/edgar/data/"+String(Number(cik))+"/"+e.filing.accn.replaceAll("-","")+"/"+e.filing.accn+"-index.htm",
     rightsPolicyId:SEC_ANNUAL_POLICY,current:e.current,prior:e.prior,supplement:e.supplement,capitalEfficiency:e.capitalEfficiency,projectionHistory:e.projectionHistory,cashFlowFactEvidence:e.cashFlowFactEvidence,industry:e.industry,annualCapitalResearch:e.annualCapitalResearch,
+    annualHistory:[{facts:e.current,revisionId:revision(e.current)},...(e.prior?[{facts:e.prior,revisionId:revision(e.prior)}]:[])],
     revisionIds:e.prior?[revision(e.current),revision(e.prior)]:[revision(e.current)]};
 }
 type ReadOptions={userAgent:string;transport?:Transport;clock?:()=>Date};

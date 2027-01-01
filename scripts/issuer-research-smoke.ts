@@ -13,9 +13,14 @@ async function main(){
  const directory=await readNasdaqDirectory();
  const r=await researchNasdaqIssuerBatch(sec,directory,{asOf:new Date().toISOString(),tickers:["AAPL","MSFT"],approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],userAgent});
  assert.equal(r.rows.length,2);
+ assert.equal(r.researchQueue.status,"RESEARCH_QUEUE");
+ assert.equal(r.researchQueue.queue?.length,2);
+ assert.equal(r.opportunities.eligibleCount,0);
+ console.log("RESEARCH_QUEUE_LIVE",JSON.stringify(r.researchQueue.queue));
  for(const row of r.rows){
   console.log("ISSUER_RESEARCH_LIVE",JSON.stringify(row));
   assert.ok(row.financials);assert.ok(row.financials.metrics.operatingMargin.value!==null);
+  assert.equal(row.financials.thesis.status,"RESEARCH_THESIS");
   assert.equal(row.financials.quality.authority,"NONE");
   assert.equal(row.financials.factors.features?.find(f=>f.id==="OPERATING_MARGIN")?.value,row.financials.metrics.operatingMargin.value);
   assert.ok(row.financials.metrics.freeCashFlow.value!==null);
