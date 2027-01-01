@@ -60,3 +60,15 @@ test("portfolio shares evidence within a snapshot and preserves exact position l
  assert.deepEqual(partial.linkedRevisions,[{factRevisionId:"fr1",positionIndices:[0]}]);
  await assert.rejects(collectPortfolioNewsV1(api,auth,{positions:Array(21).fill(positions[0]),asOf}),/POSITION_LIMIT/);
 });
+
+test("reject a whole publication page if timing contradicts the observation cutoff",async()=>{
+ const future="2026-12-06T10:12:31.001Z";
+ for(const timing of [{ingestedAt:future},{publishedAt:future},{ingestedAt:"invalid"}]){
+  const api:Api={async search(){return page([pub(1),{...pub(2),...timing}]);},
+   async events(){return page([fact(1)]);},async evidence(){return page([]);}};
+  const r=await collectInvestingNewsV1(api,auth,asOf);
+  assert.equal(r.status,"PARTIAL");
+  assert.equal(r.paginationComplete,false);
+  assert.deepEqual(r.publications.news.data,[]);
+ }
+});

@@ -26,7 +26,7 @@ async function collect<T,R>(cutoff:string,fetchPage:(cursor:string|null)=>Promis
  try{
  for(let i=0;i<INVESTING_NEWS_MAX_PAGES;i++){
   const result=await fetchPage(cursor),p=result.news;pages++;
-  if(result.contractVersion!=="news-global-v1"||p.schemaVersion!=="1.0"||Date.parse(p.asOf)!==Date.parse(cutoff)||!at.safeParse(p.servedAt).success||Date.parse(p.servedAt)<Date.parse(cutoff)||!Array.isArray(p.data)||p.data.length>INVESTING_NEWS_PAGE_SIZE||
+  if(result.contractVersion!=="news-global-v1"||p.schemaVersion!=="1.0"||!at.safeParse(p.asOf).success||Date.parse(p.asOf)!==Date.parse(cutoff)||!at.safeParse(p.servedAt).success||Date.parse(p.servedAt)<Date.parse(cutoff)||!Array.isArray(p.data)||p.data.length>INVESTING_NEWS_PAGE_SIZE||
     !Array.isArray(p.qualityFlags)||!Array.isArray(p.sourceRefs)||!id.safeParse(p.requestId).success)throw Error("NEWS_PAGE_INVALID");
   requestId=p.requestId;servedAt=p.servedAt;
   if(!["AVAILABLE","PARTIAL","STALE","UNAVAILABLE"].includes(p.status)||!["FULL","PARTIAL","NONE"].includes(result.coverage)||p.qualityFlags.some(x=>typeof x!=="string")||p.sourceRefs.some(x=>typeof x!=="string"))throw Error("NEWS_PAGE_INVALID");
@@ -48,8 +48,14 @@ async function collect<T,R>(cutoff:string,fetchPage:(cursor:string|null)=>Promis
  const status=failed&&data.length===0?"UNAVAILABLE":complete&&flags.size===0?"AVAILABLE":"PARTIAL";
  return {complete,pages,news:{schemaVersion:"1.0",requestId,status,asOf:cutoff,servedAt,data,sourceRefs:[...refs],qualityFlags:[...flags],nextCursor:complete?null:cursor??"INCOMPLETE"}};
 }
+const publicationTiming=z.object({ingestedAt:at.nullish(),publishedAt:at.nullish()});
 function parsePub(row:GlobalNewsPublicationV1,cutoff:string){
- const p=pubSchema.parse(normalize(row));
+ const normalized=normalize(row);
+ const p=pubSchema.parse(normalized);
+ const timing=publicationTiming.parse(normalized);
+ for(const value of [timing.ingestedAt,timing.publishedAt]){
+  if(value!=null&&Date.parse(value)>Date.parse(cutoff))throw Error("NEWS_LOOKAHEAD");
+ }
  if(Date.parse(p.asKnownAt)>Date.parse(cutoff))throw Error("NEWS_LOOKAHEAD");
  // Metadata references only; no article body passed to Investing.
  return p;
@@ -96,7 +102,7 @@ export async function collectCanonicalAssetNewsV1(api:Api,auth:NewsServiceAuthV1
    try{
     const e=await api.evidence(auth,{asOf:input.asOf,eventId:f.factEventId});
     if(e.contractVersion!=="news-global-v1"||e.news.status!=="AVAILABLE"||e.coverage!=="FULL"||e.news.qualityFlags.length||e.news.nextCursor!==null||
-      Date.parse(e.news.asOf)!==Date.parse(input.asOf)||!at.safeParse(e.news.servedAt).success||Date.parse(e.news.servedAt)<Date.parse(input.asOf)||e.news.data.length>100)throw Error("NEWS_EVIDENCE_INCOMPLETE");
+      !at.safeParse(e.news.asOf).success||Date.parse(e.news.asOf)!==Date.parse(input.asOf)||!at.safeParse(e.news.servedAt).success||Date.parse(e.news.servedAt)<Date.parse(input.asOf)||e.news.data.length>100)throw Error("NEWS_EVIDENCE_INCOMPLETE");
     const rows=e.news.data.map(x=>evidenceSchema.parse(normalize(x)));
     if(rows.some(x=>x.factRevisionId!==f.factRevisionId||Date.parse(x.asKnownAt)>Date.parse(input.asOf))||new Set(rows.map(x=>x.evidenceId)).size!==rows.length)throw Error("NEWS_EVIDENCE_MISMATCH");
     const matches=rows.filter(x=>ids.has(x.publicationRevisionId));
