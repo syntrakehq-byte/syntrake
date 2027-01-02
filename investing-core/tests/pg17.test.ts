@@ -747,7 +747,7 @@ test("PostgreSQL 17 isolated ledger/ownership/integrity contract", async (t) => 
     });
     await t.test("Preview valuation evidence is read only and hides revoked, expired and future reviews",async()=>{
       await admin.query("CREATE ROLE market_core_registry_reviewer NOLOGIN NOINHERIT NOBYPASSRLS");
-      await admin.query("DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF; END $");
+      await admin.query("DO $roles$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF; END $roles$");
       await admin.query("CREATE SCHEMA IF NOT EXISTS market_core");
       await admin.query("GRANT USAGE ON SCHEMA market_core TO market_core_registry_reviewer");
       await admin.query(await readFile(new URL("../../scripts/sql/preview-reviewed-opportunity-inputs.sql",import.meta.url),"utf8"));
