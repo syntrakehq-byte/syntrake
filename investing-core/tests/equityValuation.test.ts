@@ -1,3 +1,4 @@
+import {screenAllocationPage} from "../server/issuerDashboard";
 import {bindReviewTime,matchesListing,previewReviewReader,reviewedPosition} from "../server/marketComparison";
 import {createHash} from "node:crypto";
 import {statementSchema} from "../../market-data-core/annualStatement";
@@ -235,7 +236,7 @@ test("reverse DCF uses the same canonical price, capital and annual evidence in 
 });
 
 import {evaluateConditionalDecision} from "../intelligence/conditionalInvestmentDecision";
-test("decision rules distinguish conditional buy, hold and sell while all real actions abstain",()=>{
+test("decision rules distinguish conditional buy, hold and sell while all real actions abstain",async()=>{
  const assumptions=envelope({issuerId,currency:"USD",baseRevisionId:"annual",modelScope:"NONFINANCIAL_OPERATING_ENTERPRISE",
  modelSuitabilityEvidenceId:"fixture-model",method:"REVENUE_EBIT_TAX_NET_REINVESTMENT_V1",
  scenarios:["CONSERVATIVE","CENTRAL","OPTIMISTIC"].map((name,i)=>({name,assumptionId:"fixture-"+name,rationale:"Synthetic only",
@@ -285,6 +286,25 @@ test("decision rules distinguish conditional buy, hold and sell while all real a
  assert.deepEqual(visible,{position:"BELOW_RANGE",marketDate:quote.value.marketDate,asOf});
  assert.equal(reviewedPosition({...checked,cik:"0000000001"},Date.parse(asOf)),null);
  assert.equal(reviewedPosition(checked,Date.parse(asOf)+300001),null);
+ const listed={ticker:"TEST",mic:"XNYS" as const,cik,issuerName:"Test Company"};
+ const value={value:"0.1"};
+ const page={totalIssuers:1,coverage:{processed:1},rows:[{...listed,status:"RESEARCH_METRICS_AVAILABLE",
+  identityEvidence:{reason:"SUPPORTING_MATCH",figi:{figi:listingFigi,shareClassFIGI:instrumentFigi}},
+  financials:{apiObservedAt:asOf,observedAt:asOf,accession,revisionIds:annualRevisionIds,sourceUri:secAnnual.sourceRefs[0].sourceDocumentUri,
+   thesis:{status:"RESEARCH_THESIS",revisionId:"test",observations:[]},industryApplicability:{status:"AVAILABLE",dcfApplicability:"APPLICABLE"},
+   periodEnd:annual.value.periodEnd,reportingCurrency:"USD",metrics:{operatingMargin:value,netMargin:value,revenueGrowth:value,
+    freeCashFlowMargin:value,freeCashFlow:value,currentRatio:value,netDebt:value}}}],
+   researchQueue:{queue:[{ticker:"TEST",cik,thesisRevisionId:"test",stage:"VALUATION_RESEARCH"}]}} as unknown as Parameters<typeof screenAllocationPage>[0];
+ const input=bindReviewTime(JSON.parse(JSON.stringify(mappedInputs).replaceAll("XNAS","XNYS")),new Date(asOf));
+ assert.ok(input);
+ const sample=await screenAllocationPage(page,[listed],asOf,async()=>input,()=>new Date(asOf));
+ assert.equal(sample.cards[0].stage,"COMPARED",sample.cards[0].reason);
+ assert.deepEqual(sample.cards[0].comparison,visible);
+ assert.equal(JSON.stringify(sample).includes("BUY_RESEARCH"),false);
+ assert.equal(sample.orders,null);
+ const blocked=await screenAllocationPage(page,[listed],asOf,async()=>null,()=>new Date(asOf));
+ assert.equal(blocked.cards[0].comparison,null);
+ assert.equal(blocked.cards[0].stage,"PRICE");
  assert.equal(paired.conditionalAction,"BUY_RESEARCH");
  assert.equal(paired.decision,"ABSTAIN");assert.equal(paired.orders,null);
  for(const invalid of [{...reviewed,capitalEvidence:null},{...reviewed,reviewedAssumptions:null},

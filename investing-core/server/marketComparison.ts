@@ -111,6 +111,8 @@ export function bindReviewTime(raw:unknown,now:Date){
   const rights=(item as {rights?:{display?:boolean;retentionUntil?:string|null}})?.rights;
   if(!rights?.display||!(rights.retentionUntil===null||Date.parse(rights.retentionUntil??"")>now.getTime()+130000))return null;
  }
+ if(typeof input.reviewed.context!=="object"||Array.isArray(input.reviewed.context)||
+    typeof input.opportunity.context!=="object"||Array.isArray(input.opportunity.context))return null;
  const cutoff={asOf:now.toISOString(),observedAt:now.toISOString()};
  return {reviewed:{...input.reviewed,context:{...input.reviewed.context,...cutoff}},
   opportunity:{...input.opportunity,context:{...input.opportunity.context,...cutoff}},policy:input.policy};
