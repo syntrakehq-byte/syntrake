@@ -1,6 +1,9 @@
+import { pendingSecFilings, refreshReviewedFilings } from "./secRefresh";
+import { isReviewedRegistryReaderReady, makeReviewedRegistryPool, readReviewedPreviewRegistry } from "../market-data-core/readReviewedPreviewRegistry";
+import { prepareReviewedPreviewRegistry, PREVIEW_REGISTRY_POLICIES } from "../market-data-core/reviewedPreviewRegistry";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import { drainFactualBacklog, registerGlobalTarget, runNewsExecutorOnce } from "./autonomousExecutor";
+import { registerSecTarget, drainFactualBacklog, registerGlobalTarget, runNewsExecutorOnce } from "./autonomousExecutor";
 import { resolveDailyNewsSourcesV1 } from "./globalNewsOfficialSources";
 import type { GlobalNewsRegistryEntry } from "./globalNewsRegistry";
 import { NewsFactualPipelineV1 } from "./factualPipeline";
@@ -11,6 +14,8 @@ export type ManualSourceResult = Readonly<{
   sourceId: string;
   status: "COLLECTED" | "NOT_DUE_OR_BUSY" | "ERROR" | "DEADLINE";
   inserted: number;
+  linked?: number;
+  pendingLinks?: boolean;
 }>;
 export type ManualNewsRefreshResult = Readonly<{
   status: "COMPLETED" | "PARTIAL" | "UNAVAILABLE";
@@ -89,7 +94,7 @@ async function assertManualFactualIdentity(pool: Pool, expectedRole: "news_pipel
 /** Server-only entry point. Reuses the global executor and N1/N2 persistence,
  * then drains a bounded N2 -> N3-A -> N3-B -> N3-C -> N5 backlog. Headlines
  * without permitted text remain conservatively refused. */
-export async function refreshPersistedSiteNews(userId: string, mode: "SITE" | "PREVIEW_FACTUAL_ACCEPTANCE" | "PRODUCTION_FACTUAL_ACCEPTANCE" = "SITE"): Promise<ManualNewsRefreshResult> {
+export async function refreshPersistedSiteNews(userId: string, mode: "SITE" | "PREVIEW_FACTUAL_ACCEPTANCE" | "PRODUCTION_FACTUAL_ACCEPTANCE" = "SITE", secAcceptance = false): Promise<ManualNewsRefreshResult> {
   const unavailable: ManualNewsRefreshResult = { status: "UNAVAILABLE", sources: [] };
   if (!manualNewsRefreshAllowed(userId)) return unavailable;
   const acceptance = mode !== "SITE";
@@ -106,7 +111,7 @@ export async function refreshPersistedSiteNews(userId: string, mode: "SITE" | "P
   const factualWriterUrl = process.env.NEWS_MANUAL_FACTUAL_WRITER_DATABASE_URL ?? "";
   if (!connectionString || !verifierUrl || !attestorUrl || !factualWriterUrl || !ca.includes("BEGIN CERTIFICATE") || !ca.includes("END CERTIFICATE") || !secUserAgent) return unavailable;
   const pool = makeNewsDatabasePool(connectionString, "news_service", ca, {
-    max: 3, connectionTimeoutMillis: 4000, idleTimeoutMillis: 4000, statement_timeout: 8000,
+    max: process.env.VERCEL_ENV==="preview"?5:3, connectionTimeoutMillis: 4000, idleTimeoutMillis: 4000, statement_timeout: 8000,
     application_name: "syntrake-news-manual-writer" });
   const poolOptions = (raw: string, role: NewsDatabaseRole, applicationName: string): Pool => makeNewsDatabasePool(raw, role, ca, {
     max: 2, connectionTimeoutMillis: 4000, idleTimeoutMillis: 4000, statement_timeout: 8000,
@@ -121,7 +126,10 @@ export async function refreshPersistedSiteNews(userId: string, mode: "SITE" | "P
     news: store, verifierPool, attestorPool, writerPool: factualWriterPool, userAgent: secUserAgent,
     maxDocuments: acceptance ? 1 : Math.max(1, Math.min(Number(process.env.NEWS_MANUAL_FACTUAL_DOCUMENT_LIMIT ?? 5), 20)),
   });
-  const deadline = AbortSignal.timeout(acceptance ? 150_000 : 48_000);
+  const secTest = mode==="SITE" && process.env.VERCEL_ENV==="preview" &&
+    isReviewedRegistryReaderReady(process.env) && process.env.NEWS_SEC_PREVIEW_TEST_SHA===process.env.VERCEL_GIT_COMMIT_SHA &&
+    secAcceptance;
+  const deadline = AbortSignal.timeout(acceptance || secTest ? 150_000 : 48_000);
   try {
     const identity = await pool.query<ManualWriterIdentity>(
       "select current_user as role_name, session_user as login_name, r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, " +
@@ -185,17 +193,64 @@ export async function refreshPersistedSiteNews(userId: string, mode: "SITE" | "P
     const successOrder = new Map(health.rows.map((row, index) => [row.source_id, index]));
     const sources = [...resolveDailyNewsSourcesV1(process.env.NEWS_ADDITIONAL_SOURCE_IDS)].sort((left, right) =>
       (successOrder.get(left.sourceId) ?? -1) - (successOrder.get(right.sourceId) ?? -1));
-    const collectionDeadline = AbortSignal.any([deadline, AbortSignal.timeout(36_000)]);
+    const collectionDeadline = AbortSignal.any([deadline, AbortSignal.timeout(secTest?100_000:36_000)]);
     return await collectThenProcessFacts(
-      () => runManualSourceBatch(sources, async source => {
+      async ():Promise<ManualNewsRefreshResult> => {
+        const globalBatch = runManualSourceBatch(secTest?[]:sources, async source => {
         await registerGlobalTarget(store, source);
         if (collectionDeadline.aborted) throw new Error("NEWS_MANUAL_DEADLINE");
         return await runNewsExecutorOnce({ store, workerId, secUserAgent, collectionScopeKey: source.checkpointScope,
           globalSources: [source], signal: collectionDeadline, leaseSeconds: 60, fetchTimeoutMs: 30_000 });
-      }, collectionDeadline),
+        }, collectionDeadline);
+        if (process.env.VERCEL_ENV !== "preview") return globalBatch;
+        let sec:ManualSourceResult = {sourceId:"sec-edgar",status:"ERROR",inserted:0};
+        try {
+          if (!isReviewedRegistryReaderReady(process.env)) throw Error("SEC_REGISTRY_NOT_APPROVED");
+          const reader = makeReviewedRegistryPool(process.env);
+          const raw = await readReviewedPreviewRegistry(reader,process.env).finally(()=>reader.end());
+          const now = new Date().toISOString();
+          const registry = prepareReviewedPreviewRegistry(raw,now,now).flatMap(x=>x.registry);
+          let moreFilings=false;
+          const result = await refreshReviewedFilings({
+            registry, policies:PREVIEW_REGISTRY_POLICIES, writer:store, signal:collectionDeadline,
+            pending:cik=>pendingSecFilings(pool,cik),
+            poll:async cik=>{
+              const collectionScopeKey=await registerSecTarget(store,cik);
+              return runNewsExecutorOnce({store,workerId,secUserAgent,collectionScopeKey,
+                signal:collectionDeadline,leaseSeconds:60,fetchTimeoutMs:30000,
+                previewSecBatch:async ids=>{
+                  const saved=await pool.query<{publication_id:string}>(`
+                    select p.publication_id from news_core.publications p
+                    join news_core.observations o using(publication_id)
+                    join news_core.publication_revisions r using(publication_id)
+                    where p.publication_id=any($1::text[]) and p.source_id='sec-edgar'
+                    and o.provider_key='sec' and o.publisher_key=p.source_id and r.revision_no=1
+                    and p.visibility_state='COMMITTED' and o.visibility_state='COMMITTED'
+                    and r.visibility_state='COMMITTED'`,[ids]);
+                  const seen=new Set(saved.rows.map(row=>row.publication_id));
+                  if(ids.filter(id=>!seen.has(id)).length>4) moreFilings=true;
+                  return seen;
+                }});
+            },
+          });
+          sec={sourceId:"sec-edgar",inserted:result.inserted,linked:result.linked,pendingLinks:result.partial||moreFilings,
+            status:collectionDeadline.aborted?"DEADLINE":result.partial&&!result.claimed?"ERROR":
+              result.claimed?"COLLECTED":"NOT_DUE_OR_BUSY"};
+        } catch { console.warn("[NEWS_MANUAL] SEC refresh unavailable"); }
+        const global = await globalBatch;
+        return {sources:[...global.sources,sec],status:sec.pendingLinks||sec.status==="ERROR"||
+          sec.status==="DEADLINE"?"PARTIAL":global.status};
+      },
       async () => {
         if (deadline.aborted) return;
-        const outcomes = await drainFactualBacklog(store, factualPipeline, { store, workerId, secUserAgent, leaseSeconds: 60 }, deadline);
+        const selected = secTest ? (await pool.query<{publication_id:string}>(`
+          select p.publication_id from news_core.publications p join news_core.factual_pipeline_backlog b using(publication_id)
+          where p.source_id='sec-edgar' and b.state='PENDING' and b.next_attempt_at<=clock_timestamp()
+          and p.visibility_state='COMMITTED' and p.as_known_at<=clock_timestamp()
+          order by (p.form='8-K') desc,p.first_seen_at desc,p.external_id desc limit 5`)).rows.map(x=>x.publication_id) : undefined;
+        if(selected && !selected.length)return;
+        const outcomes = await drainFactualBacklog(store, factualPipeline, { store, workerId, secUserAgent, leaseSeconds: 60, factualPublicationIds:selected }, deadline);
+        if(secTest)console.log("NEWS_SEC_FACTUAL",JSON.stringify(outcomes.map(x=>[x.status,/^[A-Z0-9_]+$/.test(x.reason)?x.reason:"OTHER"])));
         console.log("[NEWS_MANUAL] factual batch", { persisted: outcomes.filter(x => x.status === "PERSISTED").length,
           refused: outcomes.filter(x => x.status === "REFUSED").length, retryable: outcomes.filter(x => x.status === "FAILED_RETRYABLE").length });
       },
@@ -207,3 +262,4 @@ export async function refreshPersistedSiteNews(userId: string, mode: "SITE" | "P
     await store.close();
   }
 }
+

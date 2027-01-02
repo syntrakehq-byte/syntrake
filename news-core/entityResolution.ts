@@ -73,7 +73,7 @@ export function validateEntityResolution(query: EntityResolutionQuery, result: M
   }
   if (result.status === "EXACT") {
     const selected = result.candidates.find(candidate => candidate.candidateRef === result.selectedCandidateRef);
-    if (!selected || !selected.evidence.some(evidence => evidence.verified && evidence.evidenceKind !== "PUBLICATION_TEXT")) throw new Error("NEWS_ENTITY_EXACT_EVIDENCE_REQUIRED");
+    if (!selected || !selected.evidence.some((evidence: EntityEvidence) => evidence.verified && evidence.evidenceKind !== "PUBLICATION_TEXT")) throw new Error("NEWS_ENTITY_EXACT_EVIDENCE_REQUIRED");
   }
   return result;
 }

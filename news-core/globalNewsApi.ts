@@ -102,7 +102,7 @@ export class GlobalNewsApiV1 {
     const filters = input.filters ?? {};
     const unsupported = [...(filters.sectors ?? []), ...(filters.countries ?? []), ...(filters.categories ?? [])];
     if (unsupported.length > 0) throw new Error("NEWS_GLOBAL_FILTER_NOT_PROVEN");
-    const result = await this.n5.discoverNews(auth, { ...input, sort: input.sort ?? "STABLE", filters: { sourceIds: filters.sourceIds, forms: filters.forms, entityIds: filters.entityIds, instrumentIds: filters.instrumentIds } });
+    const result = await this.n5.discoverNews(auth, { ...input, sort: input.sort ?? "STABLE", filters: { ...(filters.sourceIds!==undefined?{sourceIds:filters.sourceIds}:{}), ...(filters.forms!==undefined?{forms:filters.forms}:{}), ...(filters.entityIds!==undefined?{entityIds:filters.entityIds}:{}), ...(filters.instrumentIds!==undefined?{instrumentIds:filters.instrumentIds}:{}) } });
     const rows = result.data.map(publication);
     let coverage: "FULL" | "PARTIAL" | "NONE" = "FULL";
     if (result.status !== "AVAILABLE") coverage = "NONE";

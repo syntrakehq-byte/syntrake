@@ -21,5 +21,5 @@ export function resolveSecIssuerForListing(input:{
    return {status:"UNAVAILABLE" as const,reason:"SEC_ISSUER_MAPPING_UNRESOLVED"};
  return {status:"AVAILABLE" as const,mapping:{issuerId:identity.issuerRef,cik:ciks[0],reportingCurrency:"USD" as const,
    identityEvidence:trusted.filter(x=>x.type==="CIK"&&x.value===ciks[0]).map(x=>x.evidenceId).sort()[0]},
-   instrumentId:identity.instrumentRef,listingId:identity.listingRef,evidenceIds:[...evidenceIds].sort()};
+   identity,instrumentId:identity.instrumentRef,listingId:identity.listingRef,evidenceIds:[...evidenceIds].sort()};
 }

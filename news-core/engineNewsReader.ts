@@ -58,6 +58,11 @@ async function withReader<T>(consumer: NewsConsumerKindV1, operation: (api: News
 export function readInvestingNewsV1(input: AnalysisNewsInputV1) {
   return withReader("INVESTING", (api, auth) => readNewsForAnalysisV1(new GlobalNewsApiV1(api), auth, "INVESTING", input));
 }
+/** Reuse the existing isolated, read-only consumer connection for a bounded
+ * server-side Investing read. No dependency on an Investing implementation. */
+export function withInvestingNewsApiV1<T>(operation:(api:GlobalNewsApiV1,auth:NewsServiceAuthV1)=>Promise<T>):Promise<T> {
+  return withReader("INVESTING",(api,auth)=>operation(new GlobalNewsApiV1(api),auth));
+}
 export function readTradingNewsV1(input: AnalysisNewsInputV1) {
   return withReader("TRADING", (api, auth) => readNewsForAnalysisV1(new GlobalNewsApiV1(api), auth, "TRADING", input));
 }

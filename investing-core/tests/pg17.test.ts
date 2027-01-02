@@ -745,6 +745,24 @@ test("PostgreSQL 17 isolated ledger/ownership/integrity contract", async (t) => 
         await pool.end();
       }
     });
+    await t.test("Preview valuation evidence is read only and hides revoked, expired and future reviews",async()=>{
+      await admin.query("CREATE ROLE market_core_registry_reviewer NOLOGIN NOINHERIT NOBYPASSRLS");
+      await admin.query("DO $roles$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF; END $roles$");
+      await admin.query("CREATE SCHEMA IF NOT EXISTS market_core");
+      await admin.query("GRANT USAGE ON SCHEMA market_core TO market_core_registry_reviewer");
+      await admin.query(await readFile(new URL("../../scripts/sql/preview-reviewed-opportunity-inputs.sql",import.meta.url),"utf8"));
+      await admin.query(`INSERT INTO market_core.reviewed_opportunity_inputs
+        SELECT '0000000001','TEST','XNYS','0000000001-26-000001','sha256:'||repeat('a',64),'sha256:'||repeat('b',64),
+          now()+n*interval '1 minute',now()+(n+4)*interval '1 minute',
+          CASE WHEN n=-2 THEN now() END,json_build_object('case',n)
+        FROM unnest(array[-8,-2,-1,1]) n`);
+      await admin.query("SET ROLE market_core_registry_reviewer");
+      try{
+        const r=await admin.query("SELECT evidence FROM market_core.reviewed_opportunity_inputs");
+        assert.deepEqual(r.rows,[{evidence:{case:-1}}]);
+        await assert.rejects(admin.query("UPDATE market_core.reviewed_opportunity_inputs SET revoked_at=now()"),{code:"42501"});
+      }finally{await admin.query("RESET ROLE");}
+    });
   } finally {
     await admin.end();
   }

@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "target": "ES2020", "strict": true, "noEmit": true, "incremental": false, "exactOptionalPropertyTypes": true },
-  "include": ["investing-core/**/*.ts"],
+  "include": ["investing-core/**/*.ts", "app/api/investing/portfolio/observation/route.ts", "app/investing/import/PortfolioObservation.tsx", "app/investing/PersonalPlan.tsx", "app/investing/IssuerDashboard.tsx", "app/api/investing/research/route.ts"],
   "exclude": ["node_modules"]
 }

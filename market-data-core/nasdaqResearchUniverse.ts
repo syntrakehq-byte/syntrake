@@ -47,7 +47,7 @@ export async function readNasdaqDirectory(options:{transport?:typeof fetch;clock
  finally{reader.releaseLock();}
  return parseNasdaqDirectory(raw,(options.clock??(()=>new Date()))().toISOString());
 }
-function key(s:string){return s.toUpperCase().replace(/[^A-Z0-9]+/g," ").trim().replace(/\s+/g," ").replace(/ CORPORATION$/," CORP").replace(/ INCORPORATED$/," INC");}
+export function normalizedIssuerName(s:string){return s.toUpperCase().replace(/[^A-Z0-9]+/g," ").trim().replace(/\s+/g," ").replace(/ CORPORATION$/," CORP").replace(/ INCORPORATED$/," INC");}
 type Exclusion="NOT_NASDAQ"|"NO_DIRECTORY_MATCH"|"AMBIGUOUS_LISTING"|"TEST_OR_ABNORMAL_STATUS"|"OUTSIDE_INITIAL_SCOPE"|"ISSUER_NAME_MISMATCH";
 type Candidate=Readonly<{ticker:string;cik:string;issuerName:string;mic:"XNGS";currency:null;securityName:string;status:"RESEARCH_CANDIDATE";authority:"NONE"}>;
 /** A broad deterministic pre-screen, NOT a portfolio eligibility test. Initial
@@ -69,7 +69,7 @@ export function screenNasdaqResearchUniverse(sec:SecIssuerSnapshot,directory:Nas
  if(listing.testIssue!=="N"||listing.financialStatus!=="N"){rejected.TEST_OR_ABNORMAL_STATUS++;continue;}
  const common=/^(.*?)\s+-\s+Common Stock$/i.exec(listing.securityName);
  if(listing.category!=="Q"||listing.etf!=="N"||listing.nextShares!=="N"||!common){rejected.OUTSIDE_INITIAL_SCOPE++;continue;}
- if(key(common[1])!==key(row.name)){rejected.ISSUER_NAME_MISMATCH++;continue;}
+ if(normalizedIssuerName(common[1])!==normalizedIssuerName(row.name)){rejected.ISSUER_NAME_MISMATCH++;continue;}
  candidates.push({ticker:row.ticker,cik:row.cik,issuerName:row.name,mic:"XNGS",currency:null,securityName:listing.securityName,status:"RESEARCH_CANDIDATE",authority:"NONE"});
  }
  return {status:"RESEARCH_ONLY" as const,asOf,secHash:sec.contentHash,nasdaqHash:directory.contentHash,
