@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {illustrateMix,readEuro,reviewPlan,type Plan} from "../portfolio/personalPlan";
+import {newEquityBudget,illustrateMix,readEuro,reviewPlan,type Plan} from "../portfolio/personalPlan";
 const today="2027-01-01";
 const base:Plan={version:"syntrake-plan-1",currency:"EUR",date:today,cash:"100",deposit:"100",
  lines:[{label:"A",value:"700",target:"50",fall:"30"},{label:"B",value:"200",target:"40",fall:"10"}]};
@@ -65,4 +65,18 @@ test("guided start and existing portfolio stay within the scenario or flag revie
    assert.equal(r.orders,null);
   }
  }
+});
+
+test("EUR 5000 only triggers equity discovery for the incremental amount and never an order",()=>{
+ const start=illustrateMix(500000n,0n,0n,"long",125000n);
+ assert.ok(start);
+ assert.deepEqual(start.projected,[0n,250000n,250000n]);
+ assert.equal(start.after,125000n);
+ assert.equal(start.orders,null);
+ assert.equal(newEquityBudget(start),250000n);
+ assert.equal(newEquityBudget(illustrateMix(400000n,100000n,0n,"long",125000n)),150000n);
+ assert.equal(newEquityBudget(illustrateMix(100000n,0n,400000n,"long",125000n)),0n);
+ assert.equal(newEquityBudget(illustrateMix(500000n,0n,0n,"short",125000n)),0n);
+ assert.equal(newEquityBudget(illustrateMix(500000n,0n,0n,"long",0n)),0n);
+ assert.equal(newEquityBudget(null),0n);
 });

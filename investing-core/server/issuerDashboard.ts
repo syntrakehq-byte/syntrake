@@ -4,13 +4,16 @@ import {readNasdaqDirectory,screenNasdaqResearchUniverse} from "../../market-dat
 import {readOtherListedDirectory,screenNyseCommonStock} from "../../market-data-core/filteredCommonStockDiscovery";
 import {OPENFIGI_POLICY} from "../../market-data-core/openFigiEvidence";
 import {SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
-import {researchNasdaqIssuerBatch,researchNyseIssuerBatch} from "../intelligence/issuerResearch";
+import {planIssuerPage} from "../intelligence/issuerQueue";
+import {reviewListedPage} from "../intelligence/opportunityReview";
+import {researchListedIssuerPage,researchNasdaqIssuerBatch,researchNyseIssuerBatch} from "../intelligence/issuerResearch";
 
 const selection=z.object({ticker:z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/),cik:z.string().regex(/^\d{10}$/),mic:z.enum(["XNGS","XNYS"])}).strict();
-export const requestSchema=z.union([z.object({search:z.string().trim().min(1).max(64)}).strict(),selection]);
+export const requestSchema=z.union([z.object({discover:z.literal(true)}).strict(),z.object({search:z.string().trim().min(1).max(64)}).strict(),selection]);
 type Selector=z.infer<typeof selection>;
 export type Company=Selector&{issuerName:string};
-type Batch=Awaited<ReturnType<typeof researchNasdaqIssuerBatch>>|Awaited<ReturnType<typeof researchNyseIssuerBatch>>;
+type Listed=Awaited<ReturnType<typeof researchListedIssuerPage>>;
+type Batch=Listed|Awaited<ReturnType<typeof researchNasdaqIssuerBatch>>|Awaited<ReturnType<typeof researchNyseIssuerBatch>>;
 export function findCompanies(rows:readonly Company[],search:string){
  const key=search.trim().toUpperCase();
  if(!key)return [];
@@ -67,10 +70,59 @@ export async function researchRequest(command:z.infer<typeof requestSchema>){
   snapshot=directory().catch(e=>{snapshot=undefined;throw e;});
  }
  const {sec,nasdaq,nyse,rows}=await snapshot;
+ if("discover" in command)return discover({sec,nasdaq,nyse,rows});
  if("search" in command)return {matches:findCompanies(rows,command.search),total:rows.length};
  const company=lookup(rows,command);
  const options={asOf:new Date().toISOString(),userAgent,tickers:[company.ticker],
    approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY]};
  const batch=company.mic==="XNGS"?await researchNasdaqIssuerBatch(sec,nasdaq,options):await researchNyseIssuerBatch(sec,nyse,options);
  return {report:report(company,batch,new Date().toISOString())};
+}
+
+type Directory=Awaited<ReturnType<typeof directory>>;
+// Rotate over the deduplicated interleaved queue, never a fixed ticker list.
+// This is an on-demand sample, not a claim that every page has been visited.
+export function sampleOffset(total:number,time:number){
+ if(!Number.isSafeInteger(total)||total<1||!Number.isSafeInteger(time)||time<0)throw Error("EMPTY_OR_INVALID_SAMPLE");
+ return (Math.floor(time/300000)%Math.ceil(total/4))*4;
+}
+export async function screenAllocationPage(page:Listed,rows:readonly Company[],at:string){
+ if(!page.rows.length||page.rows.length>4||page.rows.length!==page.coverage.processed||
+    new Set(page.rows.map(r=>r.cik)).size!==page.rows.length)throw Error("INVALID_PAGE");
+ const decisions=await reviewListedPage(page);
+ const cards=page.rows.map((row,i)=>{
+  const d=decisions[i];
+  if(!d||d.cik!==row.cik||d.ticker!==row.ticker||d.status!=="BLOCKED"||d.decision!=="ABSTAIN"||
+   d.orders!==null||d.allocation!==null||d.authority!=="NONE")throw Error("REVIEW_REQUIRED");
+  const card=report(lookup(rows,row),page,at);
+  const stage=card.annual&&card.reason==="REVIEWED_INPUTS_REQUIRED"&&d.reason===card.reason?"PRICE" as const:
+   card.annual&&(card.reason==="CONTRARY_FUNDAMENTAL_EVIDENCE"||card.reason==="DETERIORATION_OR_LIQUIDITY_REVIEW")?"CHECK" as const:
+   "INCOMPLETE" as const;
+  return {company:card.company,stage,reason:card.reason,period:card.annual?.period??null,
+   source:card.annual?.source??null,growth:card.annual?.metrics.revenueGrowth??null,
+   margin:card.annual?.metrics.netMargin??null};
+ });
+ return {cards,total:page.totalIssuers,at,authority:"NONE" as const,decision:"ABSTAIN" as const,orders:null,allocation:null};
+}
+async function scan({sec,nasdaq,nyse,rows}:Directory,now:number){
+ const first=planIssuerPage(rows.filter(x=>x.mic==="XNGS"),rows.filter(x=>x.mic==="XNYS"),
+   [sec.contentHash,nasdaq.contentHash,nyse.contentHash]);
+ const offset=sampleOffset(first.total,now);
+ const page=await researchListedIssuerPage(sec,nasdaq,nyse,{asOf:new Date(now).toISOString(),userAgent,
+  approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],
+  ...(offset?{cursor:{snapshot:first.snapshot,offset}}:{})});
+ if(page.snapshot!==first.snapshot||page.rows.length!==Math.min(first.total-offset,4))throw Error("DIRECTORY_CHANGED");
+ return screenAllocationPage(page,rows,new Date().toISOString());
+}
+export type AllocationSample=Awaited<ReturnType<typeof scan>>;
+// Share only public research within this instance. Never cache a user's inputs.
+let shared:{key:string;expires:number;work:ReturnType<typeof scan>}|undefined;
+function discover(dir:Directory){
+ const now=Date.now();
+ const key=[dir.sec.contentHash,dir.nasdaq.contentHash,dir.nyse.contentHash,Math.floor(now/300000)].join(":");
+ if(shared?.key===key&&shared.expires>now)return shared.work;
+ const work=scan(dir,now);
+ shared={key,expires:now+120000,work};
+ void work.catch(()=>{if(shared?.work===work)shared=undefined;});
+ return work;
 }

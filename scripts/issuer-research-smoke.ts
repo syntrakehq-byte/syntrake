@@ -1,4 +1,5 @@
-import {report} from "../investing-core/server/issuerDashboard";
+import {illustrateMix,newEquityBudget} from "../investing-core/portfolio/personalPlan";
+import {report,researchRequest} from "../investing-core/server/issuerDashboard";
 import {runListedIssuerResearch} from "./listed-issuer-run";
 import {readOtherListedDirectory} from "../market-data-core/filteredCommonStockDiscovery";
 
@@ -99,5 +100,20 @@ async function main(){
   assert.ok(result.nextCursor);
  }
  assert.equal(seen.size,8);
+ const mix=illustrateMix(500000n,0n,0n,"long",125000n);
+ assert.equal(newEquityBudget(mix),250000n);
+ await new Promise(resolve=>setTimeout(resolve,3000));
+ const sample=await researchRequest({discover:true});
+ assert.ok("cards" in sample);
+ assert.equal(sample.decision,"ABSTAIN");
+ assert.equal(sample.orders,null);
+ assert.equal(sample.allocation,null);
+ assert.ok(sample.cards.length>0&&sample.cards.length<=4);
+ assert.equal(new Set(sample.cards.map(c=>c.company.cik)).size,sample.cards.length);
+ for(const card of sample.cards){
+  assert.ok(!("identityEvidence" in card)&&!("price" in card));
+  if(card.stage==="PRICE")assert.ok(card.source&&card.period&&card.reason==="REVIEWED_INPUTS_REQUIRED");
+ }
+ console.log("GUIDED_DISCOVERY_VERIFIED",sample.total,sample.cards.map(c=>c.company.ticker+"="+c.stage).join(","));
 }
 main().catch(e=>{console.error("ISSUER_RESEARCH_LIVE_FAILED",e instanceof Error?e.message:"UNKNOWN");process.exitCode=1;});

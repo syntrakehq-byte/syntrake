@@ -1,10 +1,11 @@
 "use client";
 import {useAuth} from "@clerk/nextjs";
-import {useState,useRef} from "react";
+import {useState,useRef,useEffect} from "react";
 import type {SiteLang} from "@/lib/i18n/siteLanguage";
 import {currencyCode,currencyMinorDigits} from "@/investing-core/domain/money";
 import IssuerDashboard from "./IssuerDashboard";
-import {illustrateMix,readEuro,reviewPlan,type Plan} from "@/investing-core/portfolio/personalPlan";
+import type {AllocationSample} from "@/investing-core/server/issuerDashboard";
+import {newEquityBudget,illustrateMix,readEuro,reviewPlan,type Plan} from "@/investing-core/portfolio/personalPlan";
 const labels={
  pt:{
  title:"Plano da carteira",intro:"Introduz o valor de mercado de cada posição na mesma data e moeda. Escolhe os pesos pretendidos e a queda que queres testar em cada posição.",
@@ -273,9 +274,78 @@ function Allocation({lang,existing}:{lang:SiteLang;existing:boolean}){
     </div>)}</dl>
     <p className="mt-4">{t.loss} {r.mismatch?"("+t.now+")":""} · {money(r.after)}</p>
     <p>{t.left} {r.mismatch?"("+t.now+")":""} · {money(r.total-r.after)}</p>
+    {newEquityBudget(r)>0n&&<MarketSample lang={lang} budget={money(newEquityBudget(r))}/>}
     <details className="mt-3 text-sm leading-6"><summary className="cursor-pointer text-teal-200">{t.method}</summary>{t.rule}</details>
     <p className="mt-3 text-sm leading-6 text-slate-300">{t.note}</p>
    </article>}
   </div>
+ </section>;
+}
+
+const scanText={
+ pt:{title:"Dinheiro novo para ações na simulação",busy:"A consultar as contas das empresas…",failed:"Não foi possível concluir a pesquisa. A divisão acima continua a ser apenas uma simulação.",retry:"Tentar novamente",
+ scope:"Amostra de empresas da Nasdaq e da NYSE",of:"de",summary:"com dados para estudar o preço",none:"Nenhuma passou à análise de preço neste grupo.",
+ stop:"Este valor continua sem destino definido. Faltam preços e avaliações confirmados para escolher ações.",details:"Ver as empresas e os motivos",
+ PRICE:"Os resultados permitem estudar o preço da ação.",CHECK:"Há indicadores fracos ou em queda que precisam de revisão.",INCOMPLETE:"Faltam dados ou uma análise própria para este setor.",
+ growth:"Variação das vendas",margin:"Margem de lucro",source:"Relatório anual",expired:"A pesquisa expirou.",again:"Atualizar pesquisa"},
+ en:{title:"New money for shares in the simulation",busy:"Checking company reports…",failed:"Research could not be completed. The split above remains a simulation.",retry:"Try again",
+ scope:"Sample of Nasdaq and NYSE companies",of:"of",summary:"ready for price research",none:"No company in this sample passed to price research.",
+ stop:"This amount remains unassigned. Selecting shares requires verified prices and valuations.",details:"See companies and reasons",
+ PRICE:"The results support further price research.",CHECK:"Weak or worsening figures need review.",INCOMPLETE:"Missing data or sector-specific analysis.",
+ growth:"Revenue change",margin:"Profit margin",source:"Annual filing",expired:"Research expired.",again:"Refresh research"},
+ fr:{title:"Nouveau montant simulé pour les actions",busy:"Consultation des comptes des entreprises…",failed:"Recherche impossible. La répartition reste une simulation.",retry:"Réessayer",
+ scope:"Échantillon d’entreprises du Nasdaq et du NYSE",of:"sur",summary:"à étudier pour leur prix",none:"Aucune entreprise de cet échantillon ne passe à l’étude du prix.",
+ stop:"Ce montant reste sans affectation. Il manque des cours et des évaluations vérifiés pour choisir les actions.",details:"Voir les entreprises et les raisons",
+ PRICE:"Les résultats permettent d’étudier le cours.",CHECK:"Des indicateurs faibles ou en baisse nécessitent un examen.",INCOMPLETE:"Données ou analyse sectorielle manquantes.",
+ growth:"Évolution des ventes",margin:"Marge nette",source:"Rapport annuel",expired:"La recherche a expiré.",again:"Actualiser"}
+};
+function MarketSample({lang,budget}:{lang:SiteLang;budget:string}){
+ const t=scanText[lang];
+ const [sample,setSample]=useState<AllocationSample|null>(null);
+ const [state,setState]=useState<"busy"|"failed"|"expired"|"done">("busy");
+ const [attempt,retry]=useState(0);
+ useEffect(()=>{
+  let active=true;
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),55000);
+  let expiry:ReturnType<typeof setTimeout>|undefined;
+  async function loadSample(){
+   try{
+    const response=await fetch("/api/investing/research",{method:"POST",cache:"no-store",redirect:"error",credentials:"same-origin",
+     headers:{"Content-Type":"application/json"},body:JSON.stringify({discover:true}),signal:controller.signal});
+    if(!response.ok)throw Error();
+    const data:AllocationSample=await response.json();
+    if(!active)return;
+    if(data.authority!=="NONE"||data.decision!=="ABSTAIN"||data.orders!==null||data.allocation!==null||
+      !Array.isArray(data.cards)||!data.cards.length||data.cards.length>4||
+      data.cards.some(c=>!["PRICE","CHECK","INCOMPLETE"].includes(c.stage)||
+        (c.source!==null&&!c.source.startsWith("https://www.sec.gov/Archives/edgar/data/"))))throw Error();
+    setSample(data);setState("done");
+    expiry=setTimeout(()=>{setSample(null);setState("expired");},120000);
+   }catch{if(active)setState("failed");}finally{clearTimeout(timeout);}
+  }
+  const start=setTimeout(()=>void loadSample(),100);
+  return ()=>{active=false;controller.abort();clearTimeout(start);clearTimeout(timeout);clearTimeout(expiry);};
+ },[attempt]);
+ const count=sample?.cards.filter(c=>c.stage==="PRICE").length??0;
+ const pct=new Intl.NumberFormat(lang,{style:"percent",maximumFractionDigits:2});
+ return <section className="my-5 rounded-xl border border-slate-600 bg-slate-950/30 p-4 text-sm leading-6">
+  <h3 className="font-semibold text-teal-200">{t.title} · {budget}</h3>
+  {state!=="done"&&<p role="status">{t[state]}</p>}
+  {state!=="done"&&state!=="busy"&&<button className={button} onClick={()=>{setState("busy");retry(n=>n+1);}}>{state==="failed"?t.retry:t.again}</button>}
+  {sample&&<>
+   <p>{t.scope} · {sample.cards.length} {t.of} {sample.total}</p>
+   <p>{count?count+" "+t.summary:t.none}</p>
+   <p className="my-2 text-amber-200">{t.stop}</p>
+   <details><summary className="cursor-pointer text-teal-200">{t.details}</summary>
+    {sample.cards.map(c=><article key={c.company.cik} className="mt-3 border-t border-slate-600 pt-3">
+     <strong>{c.company.issuerName} ({c.company.ticker})</strong>
+     <p>{t[c.stage]}</p>
+     {c.growth!==null&&<p>{t.growth} · {pct.format(Number(c.growth))}</p>}
+     {c.margin!==null&&<p>{t.margin} · {pct.format(Number(c.margin))}</p>}
+     {c.source&&<a className="text-teal-200 underline" href={c.source} target="_blank" rel="noreferrer">{t.source} · {c.period}</a>}
+    </article>)}
+   </details>
+  </>}
  </section>;
 }

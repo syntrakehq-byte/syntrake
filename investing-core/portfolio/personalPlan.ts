@@ -92,3 +92,9 @@ export function illustrateMix(cash:bigint,equity:bigint,bonds:bigint,years:strin
   current:[cash,equity,bonds],model:[total-targetEquity-targetBonds,targetEquity,targetBonds],
   projected:[total-nextEquity-nextBonds,nextEquity,nextBonds],authority:"NONE" as const,orders:null};
 }
+
+export function newEquityBudget(mix:ReturnType<typeof illustrateMix>){
+ if(!mix||mix.mismatch||mix.above)return 0n;
+ const amount=mix.projected[1]-mix.current[1];
+ return amount>0n&&amount<=mix.current[0]?amount:0n;
+}
