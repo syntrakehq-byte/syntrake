@@ -299,8 +299,16 @@ const scanText={
  PRICE:"Les résultats permettent d’étudier le cours.",CHECK:"Des indicateurs faibles ou en baisse nécessitent un examen.",INCOMPLETE:"Données ou analyse sectorielle manquantes.",
  growth:"Évolution des ventes",margin:"Marge nette",source:"Rapport annuel",expired:"La recherche a expiré.",again:"Actualiser"}
 };
+const comparisonText={
+ pt:{COMPARED:"Preço de fecho comparado com a estimativa por ação",BELOW_RANGE:"Abaixo do intervalo estimado",WITHIN_RANGE:"Dentro do intervalo estimado",ABOVE_RANGE:"Acima do intervalo estimado",
+ UNMAPPED:"Falta confirmar a ação e a bolsa.",UNVERIFIED:"Há um preço de fecho, mas falta confirmar a qualidade dos dados.",UNAVAILABLE:"Não foi possível confirmar o preço de fecho.",note:"A estimativa depende de hipóteses. O dinheiro continua sem atribuição a empresas.",count:"com preço e avaliação comparados"},
+ en:{COMPARED:"Closing price compared with estimated value per share",BELOW_RANGE:"Below the estimated range",WITHIN_RANGE:"Within the estimated range",ABOVE_RANGE:"Above the estimated range",
+ UNMAPPED:"Share and exchange need verification.",UNVERIFIED:"A closing price exists but data quality is unverified.",UNAVAILABLE:"Closing price could not be verified.",note:"Estimates depend on assumptions. No money has been assigned to individual companies.",count:"with a price comparison"},
+ fr:{COMPARED:"Cours de clôture comparé à la valeur estimée par action",BELOW_RANGE:"Sous la fourchette estimée",WITHIN_RANGE:"Dans la fourchette estimée",ABOVE_RANGE:"Au-dessus de la fourchette estimée",
+ UNMAPPED:"L’action et la place de cotation restent à confirmer.",UNVERIFIED:"Un cours de clôture existe mais sa qualité reste à vérifier.",UNAVAILABLE:"Cours de clôture non vérifié.",note:"Les estimations dépendent des hypothèses. Aucun montant ne sera affecté à ces entreprises.",count:"avec comparaison du cours"}
+};
 function MarketSample({lang,budget}:{lang:SiteLang;budget:string}){
- const t=scanText[lang];
+ const t=scanText[lang],explain=comparisonText[lang];
  const [sample,setSample]=useState<AllocationSample|null>(null);
  const [state,setState]=useState<"busy"|"failed"|"expired"|"done">("busy");
  const [attempt,retry]=useState(0);
@@ -318,7 +326,8 @@ function MarketSample({lang,budget}:{lang:SiteLang;budget:string}){
     if(!active)return;
     if(data.authority!=="NONE"||data.decision!=="ABSTAIN"||data.orders!==null||data.allocation!==null||
       !Array.isArray(data.cards)||!data.cards.length||data.cards.length>4||
-      data.cards.some(c=>!["PRICE","CHECK","INCOMPLETE"].includes(c.stage)||
+      data.cards.some(c=>!["PRICE","CHECK","INCOMPLETE","COMPARED"].includes(c.stage)||
+        (c.stage==="COMPARED")!==Boolean(c.comparison)||
         (c.source!==null&&!c.source.startsWith("https://www.sec.gov/Archives/edgar/data/"))))throw Error();
     setSample(data);setState("done");
     expiry=setTimeout(()=>{setSample(null);setState("expired");},120000);
@@ -328,6 +337,7 @@ function MarketSample({lang,budget}:{lang:SiteLang;budget:string}){
   return ()=>{active=false;controller.abort();clearTimeout(start);clearTimeout(timeout);clearTimeout(expiry);};
  },[attempt]);
  const count=sample?.cards.filter(c=>c.stage==="PRICE").length??0;
+ const compared=sample?.cards.filter(c=>c.stage==="COMPARED").length??0;
  const pct=new Intl.NumberFormat(lang,{style:"percent",maximumFractionDigits:2});
  return <section className="my-5 rounded-xl border border-slate-600 bg-slate-950/30 p-4 text-sm leading-6">
   <h3 className="font-semibold text-teal-200">{t.title} · {budget}</h3>
@@ -335,12 +345,14 @@ function MarketSample({lang,budget}:{lang:SiteLang;budget:string}){
   {state!=="done"&&state!=="busy"&&<button className={button} onClick={()=>{setState("busy");retry(n=>n+1);}}>{state==="failed"?t.retry:t.again}</button>}
   {sample&&<>
    <p>{t.scope} · {sample.cards.length} {t.of} {sample.total}</p>
-   <p>{count?count+" "+t.summary:t.none}</p>
-   <p className="my-2 text-amber-200">{t.stop}</p>
+   <p>{compared?compared+" "+explain.count:count?count+" "+t.summary:t.none}</p>
+   <p className="my-2 text-amber-200">{compared?explain.note:t.stop}</p>
    <details><summary className="cursor-pointer text-teal-200">{t.details}</summary>
     {sample.cards.map(c=><article key={c.company.cik} className="mt-3 border-t border-slate-600 pt-3">
      <strong>{c.company.issuerName} ({c.company.ticker})</strong>
-     <p>{t[c.stage]}</p>
+     <p>{c.stage==="COMPARED"?explain.COMPARED:t[c.stage]}</p>
+     {c.comparison&&<p>{explain[c.comparison.position]} · {c.comparison.marketDate}</p>}
+     {c.market&&<p>{explain[c.market]}</p>}
      {c.growth!==null&&<p>{t.growth} · {pct.format(Number(c.growth))}</p>}
      {c.margin!==null&&<p>{t.margin} · {pct.format(Number(c.margin))}</p>}
      {c.source&&<a className="text-teal-200 underline" href={c.source} target="_blank" rel="noreferrer">{t.source} · {c.period}</a>}

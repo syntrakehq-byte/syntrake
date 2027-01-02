@@ -1,3 +1,4 @@
+import {bindReviewTime,matchesListing,previewReviewReader,reviewedPosition} from "../server/marketComparison";
 import {createHash} from "node:crypto";
 import {statementSchema} from "../../market-data-core/annualStatement";
 import {reviewOpportunity,assessReviewedOpportunity,matchScreenedFiling} from "../intelligence/opportunityReview";
@@ -262,6 +263,16 @@ test("decision rules distinguish conditional buy, hold and sell while all real a
  });
  const key={cik,ticker:"TEST",mic:"XNAS",accession,instrumentFigi,listingFigi,annualRevisionIds};
  assert.equal(matchScreenedFiling(mappedInputs,key),true);
+ assert.equal(previewReviewReader({...process.env,VERCEL_ENV:"production"}),undefined);
+ const binding={cik,ticker:key.ticker,mic:key.mic,listing:listingFigi,instrument:instrumentFigi};
+ assert.equal(matchesListing(mapped,binding),true);
+ assert.equal(matchesListing(mapped,{...binding,listing:instrumentFigi}),false);
+ const bound=bindReviewTime(JSON.parse(JSON.stringify(mappedInputs)),new Date(asOf));
+ assert.ok(bound);
+ assert.equal(assessReviewedOpportunity(bound).status,"CROSSCHECKED_RESEARCH");
+ assert.equal(bindReviewTime(mappedInputs,new Date(Date.parse(asOf)-1)),null);
+ assert.equal(bindReviewTime(mappedInputs,new Date(Date.parse(asOf)+170001)),null);
+ assert.equal(bindReviewTime({},new Date(asOf)),null);
  for(const mismatch of [{mic:"XNYS"},{ticker:"OTHER"},{listingFigi:instrumentFigi},{cik:"0000000001"},
     {instrumentFigi:listingFigi},{annualRevisionIds:[...annualRevisionIds].reverse()},{accession:"0000320193-26-000002"}]){
   assert.equal(matchScreenedFiling(mappedInputs,{...key,...mismatch}),false);
@@ -269,6 +280,11 @@ test("decision rules distinguish conditional buy, hold and sell while all real a
  assert.equal(assessReviewedOpportunity({...mappedInputs,opportunity:{...combined,quoteEvidence:quote}}).status,"BLOCKED");
  const paired=assessReviewedOpportunity({reviewed,policy,opportunity:combined});
  assert.equal(paired.status,"CROSSCHECKED_RESEARCH","reason" in paired?paired.reason:undefined);
+ const checked={...paired,cik,ticker:key.ticker};
+ const visible=reviewedPosition(checked,Date.parse(asOf));
+ assert.deepEqual(visible,{position:"BELOW_RANGE",marketDate:quote.value.marketDate,asOf});
+ assert.equal(reviewedPosition({...checked,cik:"0000000001"},Date.parse(asOf)),null);
+ assert.equal(reviewedPosition(checked,Date.parse(asOf)+300001),null);
  assert.equal(paired.conditionalAction,"BUY_RESEARCH");
  assert.equal(paired.decision,"ABSTAIN");assert.equal(paired.orders,null);
  for(const invalid of [{...reviewed,capitalEvidence:null},{...reviewed,reviewedAssumptions:null},

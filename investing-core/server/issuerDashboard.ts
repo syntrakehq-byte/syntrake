@@ -5,7 +5,8 @@ import {readOtherListedDirectory,screenNyseCommonStock} from "../../market-data-
 import {OPENFIGI_POLICY} from "../../market-data-core/openFigiEvidence";
 import {SEC_ANNUAL_POLICY} from "../../market-data-core/secAnnualStatements";
 import {planIssuerPage} from "../intelligence/issuerQueue";
-import {reviewListedPage} from "../intelligence/opportunityReview";
+import {inspectMarket,reviewedPosition,previewReviewReader} from "./marketComparison";
+import {reviewListedPage,type ListedReviewReader} from "../intelligence/opportunityReview";
 import {researchListedIssuerPage,researchNasdaqIssuerBatch,researchNyseIssuerBatch} from "../intelligence/issuerResearch";
 
 const selection=z.object({ticker:z.string().regex(/^[A-Z0-9][A-Z0-9.-]{0,19}$/),cik:z.string().regex(/^\d{10}$/),mic:z.enum(["XNGS","XNYS"])}).strict();
@@ -86,23 +87,30 @@ export function sampleOffset(total:number,time:number){
  if(!Number.isSafeInteger(total)||total<1||!Number.isSafeInteger(time)||time<0)throw Error("EMPTY_OR_INVALID_SAMPLE");
  return (Math.floor(time/300000)%Math.ceil(total/4))*4;
 }
-export async function screenAllocationPage(page:Listed,rows:readonly Company[],at:string){
+export async function screenAllocationPage(page:Listed,rows:readonly Company[],at:string,read?:ListedReviewReader,clock:()=>Date=()=>new Date()){
  if(!page.rows.length||page.rows.length>4||page.rows.length!==page.coverage.processed||
     new Set(page.rows.map(r=>r.cik)).size!==page.rows.length)throw Error("INVALID_PAGE");
- const decisions=await reviewListedPage(page);
+ const decisions=await reviewListedPage(page,read,clock);
+ const market=await inspectMarket(page,decisions,process.env);
+ const end=clock().toISOString();
+ if(!Number.isFinite(Date.parse(at))||end<at)throw Error("INVALID_SCREEN_TIME");
  const cards=page.rows.map((row,i)=>{
   const d=decisions[i];
-  if(!d||d.cik!==row.cik||d.ticker!==row.ticker||d.status!=="BLOCKED"||d.decision!=="ABSTAIN"||
+  if(!d||d.cik!==row.cik||d.ticker!==row.ticker||d.decision!=="ABSTAIN"||
    d.orders!==null||d.allocation!==null||d.authority!=="NONE")throw Error("REVIEW_REQUIRED");
-  const card=report(lookup(rows,row),page,at);
-  const stage=card.annual&&card.reason==="REVIEWED_INPUTS_REQUIRED"&&d.reason===card.reason?"PRICE" as const:
+  const card=report(lookup(rows,row),page,end);
+  const eligible=card.annual&&card.reason==="REVIEWED_INPUTS_REQUIRED";
+  const comparison=eligible?reviewedPosition(d,Date.parse(end)):null;
+  const stage=comparison?"COMPARED" as const:
+   eligible&&d.status==="BLOCKED"&&d.reason==="REVIEWED_INPUTS_REQUIRED"?"PRICE" as const:
    card.annual&&(card.reason==="CONTRARY_FUNDAMENTAL_EVIDENCE"||card.reason==="DETERIORATION_OR_LIQUIDITY_REVIEW")?"CHECK" as const:
    "INCOMPLETE" as const;
-  return {company:card.company,stage,reason:card.reason,period:card.annual?.period??null,
+  return {company:card.company,stage,comparison,market:stage==="PRICE"?market.get(row.cik)??null:null,
+   reason:comparison?"CROSSCHECKED_RESEARCH":eligible&&d.status==="BLOCKED"?d.reason:card.reason,period:card.annual?.period??null,
    source:card.annual?.source??null,growth:card.annual?.metrics.revenueGrowth??null,
    margin:card.annual?.metrics.netMargin??null};
  });
- return {cards,total:page.totalIssuers,at,authority:"NONE" as const,decision:"ABSTAIN" as const,orders:null,allocation:null};
+ return {cards,total:page.totalIssuers,at:end,authority:"NONE" as const,decision:"ABSTAIN" as const,orders:null,allocation:null};
 }
 async function scan({sec,nasdaq,nyse,rows}:Directory,now:number){
  const first=planIssuerPage(rows.filter(x=>x.mic==="XNGS"),rows.filter(x=>x.mic==="XNYS"),
@@ -112,13 +120,15 @@ async function scan({sec,nasdaq,nyse,rows}:Directory,now:number){
   approvedRightsPolicyIds:[SEC_ANNUAL_POLICY,OPENFIGI_POLICY],
   ...(offset?{cursor:{snapshot:first.snapshot,offset}}:{})});
  if(page.snapshot!==first.snapshot||page.rows.length!==Math.min(first.total-offset,4))throw Error("DIRECTORY_CHANGED");
- return screenAllocationPage(page,rows,new Date().toISOString());
+ return screenAllocationPage(page,rows,new Date().toISOString(),previewReviewReader(process.env));
 }
 export type AllocationSample=Awaited<ReturnType<typeof scan>>;
 // Share only public research within this instance. Never cache a user's inputs.
 let shared:{key:string;expires:number;work:ReturnType<typeof scan>}|undefined;
 function discover(dir:Directory){
  const now=Date.now();
+ // Never serve a prior decision after a review has been withdrawn.
+ if(previewReviewReader(process.env))return scan(dir,now);
  const key=[dir.sec.contentHash,dir.nasdaq.contentHash,dir.nyse.contentHash,Math.floor(now/300000)].join(":");
  if(shared?.key===key&&shared.expires>now)return shared.work;
  const work=scan(dir,now);
