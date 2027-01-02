@@ -3,7 +3,8 @@ import {useAuth} from "@clerk/nextjs";
 import {useState,useRef} from "react";
 import type {SiteLang} from "@/lib/i18n/siteLanguage";
 import {currencyCode,currencyMinorDigits} from "@/investing-core/domain/money";
-import {reviewPlan,type Plan} from "@/investing-core/portfolio/personalPlan";
+import IssuerDashboard from "./IssuerDashboard";
+import {illustrateMix,readEuro,reviewPlan,type Plan} from "@/investing-core/portfolio/personalPlan";
 const labels={
  pt:{
  title:"Plano da carteira",intro:"Introduz o valor de mercado de cada posição na mesma data e moeda. Escolhe os pesos pretendidos e a queda que queres testar em cada posição.",
@@ -112,6 +113,169 @@ function PlanEditor({lang,today,start}:Props){
   <div className="mt-4 flex flex-wrap gap-3 print:hidden">
    <button className={button} disabled={!result.ok} onClick={()=>window.print()}>{t.print}</button>
    <button className={button} onClick={()=>{if(window.confirm(t.confirm)){setPlan(initial(today));setError(false);}}}>{t.reset}</button>
+  </div>
+ </section>;
+}
+
+const guide={
+ pt:{
+ title:"Já tens investimentos?",choices:["Quero começar","Já tenho investimentos"],
+ intro:"Diz-nos com quanto contas. O Syntrake mostra uma possível divisão do dinheiro e o que poderia acontecer numa queda.",
+ cash:"Quanto tens disponível para investir?",reserve:"Deixa de fora o dinheiro das despesas e a reserva de emergência. Usa euros.",
+ held:"Quanto valem hoje os teus investimentos?",hint:"Soma os valores de cada grupo em euros. Usa 0 se não tiveres esse tipo de investimento. Se tiveres fundos mistos ou outros ativos que não sabes classificar, esta análise fica incompleta.",
+ types:["Dinheiro disponível","Ações e fundos de ações","Obrigações e fundos de obrigações"],
+ when:"Quando podes precisar deste dinheiro?",periods:["Antes de 3 anos","Daqui a 3 a 10 anos","Daqui a mais de 10 anos"],
+ risk:"Que perda conseguirias suportar sem comprometer os teus planos?",zero:"Nenhuma",pick:"Escolhe uma opção",go:"Ver a divisão do dinheiro",
+ invalid:"Confirma os valores em euros, sem espaços e com até duas casas decimais. O total tem de ser positivo.",missing:"Indica o valor dos investimentos que já tens ou escolhe «Quero começar».",
+ review:"A tua carteira merece uma revisão",above:"A queda simulada ultrapassa o que disseste conseguir suportar.",
+ mismatch:"Para chegar a esta divisão seria preciso vender parte do que tens. A simulação deixa a carteira como está.",
+ same:"A tua carteira já coincide com este exemplo.",model:"Uma divisão possível",now:"Hoje",next:"Na simulação",compare:"Exemplo para comparar",
+ short:"Como podes precisar do dinheiro em breve, o exemplo mantém tudo disponível.",safe:"Como não queres suportar perdas, o exemplo mantém tudo em dinheiro.",
+ medium:"Neste prazo, o exemplo usa apenas dinheiro e obrigações. As obrigações também podem perder valor.",
+ long:"O exemplo parte de obrigações e inclui ações se a perda que escolheste permitir. O restante fica em dinheiro.",
+ loss:"Perda simulada",left:"Valor depois da queda",method:"Como fizemos as contas",rule:"Imaginámos uma queda de 40% nas ações e de 10% nas obrigações ao mesmo tempo, com o dinheiro sem variação. Para prazos de pelo menos 3 anos, o exemplo coloca primeiro o máximo possível em obrigações dentro da perda indicada. Acima de 10 anos, troca parte ou a totalidade por ações enquanto a perda simulada couber nesse valor.",
+ note:"A perda real pode ser maior. Esta simulação por categorias não avalia títulos individuais, custos ou impostos. Não é uma recomendação nem envia ordens.",
+ more:"Outras ferramentas",manual:"Simular uma divisão à minha escolha",research:"Pesquisar uma empresa",total:"Total",only:"Além de ações, obrigações e dinheiro, tens outros investimentos?",incomplete:"A análise não cobre toda a carteira. Não vamos propor uma divisão com dados em falta.",yes:"Sim ou não sei",no:"Não"
+ },
+ en:{
+ title:"Do you already invest?",choices:["I’m starting out","I have investments"],intro:"Enter your amounts to see one possible split and how a downturn could affect it.",
+ cash:"How much is available to invest?",reserve:"Exclude living expenses and emergency savings. Use euros.",
+ held:"What are your investments worth today?",hint:"Add up each group in euros. Enter 0 for groups you don’t hold. Mixed funds and unclassified assets are outside this model.",
+ types:["Available cash","Shares and equity funds","Bonds and bond funds"],
+ when:"When might you need this money?",periods:["Under 3 years","In 3 to 10 years","In more than 10 years"],
+ risk:"How much could you lose without disrupting your plans?",zero:"Nothing",pick:"Select an option",go:"See simulation",
+ invalid:"Enter euros without spaces, with up to two decimals. The total must be positive.",missing:"Enter your existing holdings or select ‘I’m starting out’.",
+ review:"Your portfolio needs a closer look",above:"The simulated loss exceeds what you said you could afford.",mismatch:"Matching this example would require selling. The simulation leaves your holdings unchanged.",
+ same:"Your holdings already match this example.",model:"One possible split",now:"Today",next:"Simulation",compare:"For comparison",
+ short:"You may need the money soon, so this example keeps it in cash.",safe:"You chose no loss, so this example keeps everything in cash.",
+ medium:"This example uses only cash and bonds for this period. Bonds can lose value too.",
+ long:"The example starts with bonds and includes shares if your chosen loss allows it. The rest stays in cash.",
+ loss:"Simulated loss",left:"After the drop",method:"How it works",rule:"We model a simultaneous 40% fall in shares and 10% fall in bonds, with cash unchanged. From three years, the example first allocates as much as possible to bonds within the selected loss. Beyond ten years, it replaces bonds with shares up to that same loss amount.",
+ note:"Actual losses may be higher. This category simulation does not assess individual securities, costs or taxes. It offers no investment recommendation and places no orders.",
+ more:"Other tools",manual:"Try my own split",research:"Research a company",total:"Total",only:"Besides shares, bonds and cash, do you have other investments?",incomplete:"The model does not cover all your holdings. We won’t suggest a split with incomplete information.",yes:"Yes or unsure",no:"No"
+ },
+ fr:{
+ title:"Avez-vous déjà des placements ?",choices:["Je débute","J’ai déjà des placements"],intro:"Indiquez vos montants pour voir une répartition possible et l’effet d’une baisse.",
+ cash:"Combien pouvez-vous investir ?",reserve:"Excluez vos dépenses courantes et votre épargne de précaution. Utilisez des euros.",
+ held:"Combien valent vos placements aujourd’hui ?",hint:"Additionnez les montants de chaque groupe en euros. Indiquez 0 si vous n’en avez pas. Les fonds mixtes et les autres actifs ne sont pas couverts.",
+ types:["Argent disponible","Actions et fonds actions","Obligations et fonds obligataires"],
+ when:"Quand pourriez-vous avoir besoin de cet argent ?",periods:["Dans moins de 3 ans","Dans 3 à 10 ans","Dans plus de 10 ans"],
+ risk:"Quelle perte pourriez-vous supporter sans compromettre vos projets ?",zero:"Aucune",pick:"Choisissez une option",go:"Voir la simulation",
+ invalid:"Indiquez des euros sans espaces avec deux décimales au maximum. Le total doit être positif.",missing:"Indiquez vos placements ou choisissez « Je débute ».",
+ review:"Vos placements méritent un examen",above:"La perte simulée dépasse celle que vous pensez pouvoir supporter.",mismatch:"Il faudrait vendre pour reproduire cet exemple. La simulation conserve vos placements actuels.",
+ same:"Votre portefeuille correspond déjà à cet exemple.",model:"Une répartition possible",now:"Aujourd’hui",next:"Simulation",compare:"Exemple comparatif",
+ short:"Vous pourriez avoir besoin de cet argent bientôt. Il reste disponible dans cet exemple.",safe:"Vous n’acceptez aucune perte. Cet exemple conserve tout en liquidités.",
+ medium:"Cet exemple utilise uniquement des liquidités et des obligations. Les obligations peuvent aussi perdre de la valeur.",
+ long:"L’exemple part des obligations et inclut des actions si la perte choisie le permet. Le reste demeure disponible.",
+ loss:"Perte simulée",left:"Après la baisse",method:"Comprendre le calcul",rule:"Nous simulons une baisse simultanée de 40 % des actions et de 10 % des obligations, sans variation des liquidités. À partir de trois ans, l’exemple inclut autant d’obligations que possible dans la limite de la perte indiquée. Au-delà de dix ans, il les remplace par des actions dans cette même limite.",
+ note:"Les pertes réelles peuvent être supérieures. Cette simulation par catégorie ignore les titres individuels, frais et impôts. Elle ne constitue pas un conseil et ne passe aucun ordre.",
+ more:"Autres outils",manual:"Tester ma propre répartition",research:"Étudier une entreprise",total:"Total",only:"Avez-vous d’autres placements que des actions, des obligations et des liquidités ?",incomplete:"La simulation ne couvre pas tous vos placements. Aucune répartition ne sera proposée avec des données incomplètes.",yes:"Oui ou je ne sais pas",no:"Non"
+ }
+};
+
+export function InvestingStart({lang,today}:Pick<Props,"lang"|"today">){
+ const {sessionId,isSignedIn}=useAuth();
+ const t=guide[lang];
+ if(!isSignedIn||!sessionId)return null;
+ return <div key={sessionId}>
+  <Journey lang={lang}/>
+  <details className="mt-8 text-slate-200">
+   <summary className="cursor-pointer">{t.more}</summary>
+   <details className="mt-4"><summary className="cursor-pointer">{t.manual}</summary>
+    <PersonalPlan lang={lang} today={today}/>
+   </details>
+   <details className="mt-4"><summary className="cursor-pointer">{t.research}</summary>
+    <IssuerDashboard lang={lang}/>
+   </details>
+  </details>
+ </div>;
+}
+
+function Journey({lang}:{lang:SiteLang}){
+ const t=guide[lang];
+ const [mode,choose]=useState(-1);
+ return <>
+  <h1 className="text-3xl font-semibold text-white">{t.title}</h1>
+  <p className="mt-3 max-w-2xl leading-6 text-slate-300">{t.intro}</p>
+  <div className="mt-5 grid max-w-2xl gap-3 sm:grid-cols-2">
+   {t.choices.map((label,i)=><button key={i} aria-pressed={mode===i}
+    className={button+" min-h-14 font-semibold "+(mode===i?"bg-teal-900 border-teal-300":"bg-[#152137]")} onClick={()=>choose(i)}>{label}</button>)}
+  </div>
+  {mode>=0&&<Allocation key={mode} lang={lang} existing={mode===1}/>}
+ </>;
+}
+
+function Allocation({lang,existing}:{lang:SiteLang;existing:boolean}){
+ const t=guide[lang];
+ const [amounts,edit]=useState(existing?["0","",""]:["","0","0"]);
+ const [other,declareOther]=useState(existing?"":"no");
+ const [years,select]=useState("");
+ const [loss,setLoss]=useState("");
+ const [submitted,show]=useState(false);
+ const cash=readEuro(amounts[0]),stocks=readEuro(amounts[1]),bonds=readEuro(amounts[2]);
+ const total=cash===null||stocks===null||bonds===null?null:cash+stocks+bonds;
+ const limit=readEuro(loss);
+ const empty=existing&&stocks===0n&&bonds===0n;
+ const r=submitted&&!empty&&other==="no"&&cash!==null&&stocks!==null&&bonds!==null&&limit!==null?
+  illustrateMix(cash,stocks,bonds,years,limit):null;
+ const fmt=new Intl.NumberFormat(lang==="pt"?"pt-PT":lang==="fr"?"fr-FR":"en-IE",{style:"currency",currency:"EUR"});
+ const money=(n:bigint)=>fmt.format(Number(n)/100);
+ function input(value:string,update:(s:string)=>void){
+  return <input required inputMode="decimal" autoComplete="off" maxLength={15} placeholder="0,00"
+   className={field} value={value} onChange={e=>{show(false);update(e.target.value);}}/>;
+ }
+ return <section className="mt-6 max-w-2xl rounded-3xl border border-slate-700 bg-[#101e32] p-5 text-slate-200 sm:p-7">
+  <form className="space-y-5" onSubmit={e=>{e.preventDefault();show(true);}}>
+   {existing&&<label className="block">{t.only}
+    <select required className={field} value={other} onChange={e=>{show(false);declareOther(e.target.value);}}>
+     <option value="">{t.pick}</option><option value="no">{t.no}</option><option value="yes">{t.yes}</option>
+    </select>
+   </label>}
+   {other==="yes"&&<p role="status" className="text-amber-200">{t.incomplete}</p>}
+   {other==="no"&&<>
+    {existing&&<fieldset>
+     <legend className="font-semibold">{t.held}</legend>
+     <p className="my-2 text-sm leading-6 text-slate-300">{t.hint}</p>
+     <div className="grid gap-3 sm:grid-cols-2">{[1,2].map(i=><label key={i}>{t.types[i]}
+      {input(amounts[i],v=>{edit(amounts.map((x,j)=>i===j?v:x));setLoss("");})}
+     </label>)}</div>
+    </fieldset>}
+    <label className="block">{t.cash}
+     <span className="my-1 block text-sm text-slate-300">{t.reserve}</span>
+     {input(amounts[0],v=>{edit([v,amounts[1],amounts[2]]);setLoss("");})}
+    </label>
+    {total!==null&&total>0n&&<p className="font-semibold text-teal-200">{t.total} · {money(total)}</p>}
+    <label className="block">{t.when}
+     <select required className={field} value={years} onChange={e=>{show(false);select(e.target.value);}}>
+      <option value="">{t.pick}</option>
+      {["short","medium","long"].map((k,i)=><option value={k} key={k}>{t.periods[i]}</option>)}
+     </select>
+    </label>
+    <label className="block">{t.risk} (€)
+     {input(loss,setLoss)}
+    </label>
+    <button type="submit" className="w-full rounded-xl bg-[#ebcb94] px-5 py-3 font-semibold text-slate-950">{t.go}</button>
+   </>}
+  </form>
+  <div aria-live="polite">
+   {submitted&&!r&&<p role="alert" className="mt-4 text-amber-200">{empty?t.missing:limit!==null&&total!==null&&limit>total?t.risk+" ≤ "+money(total):t.invalid}</p>}
+   {r&&<article className="mt-6 border-t border-slate-600 pt-5">
+    <h2 className="text-xl font-semibold text-white">{r.mismatch?t.review:existing&&r.projected.every((v,i)=>v===r.current[i])?t.same:t.model}</h2>
+    {r.above&&<p className="mt-2 text-amber-200">{t.above}</p>}
+    {r.mismatch&&<p className="mt-2 text-amber-200">{t.mismatch}</p>}
+    <p className="my-3 text-sm leading-6">{years==="short"?t.short:limit===0n?t.safe:years==="medium"?t.medium:t.long}</p>
+    <dl>{t.types.map((name,i)=><div key={i} className="border-b border-slate-700 py-3">
+     <dt className="font-semibold">{name}</dt>
+     <dd className="mt-1 flex flex-wrap justify-between gap-2 text-sm tabular-nums">
+      {existing&&<span>{t.now} · {money(r.current[i])}</span>}
+      <span className="text-teal-200">{r.mismatch?t.compare:t.next} · {money(r.model[i])}</span>
+     </dd>
+    </div>)}</dl>
+    <p className="mt-4">{t.loss} {r.mismatch?"("+t.now+")":""} · {money(r.after)}</p>
+    <p>{t.left} {r.mismatch?"("+t.now+")":""} · {money(r.total-r.after)}</p>
+    <details className="mt-3 text-sm leading-6"><summary className="cursor-pointer text-teal-200">{t.method}</summary>{t.rule}</details>
+    <p className="mt-3 text-sm leading-6 text-slate-300">{t.note}</p>
+   </article>}
   </div>
  </section>;
 }

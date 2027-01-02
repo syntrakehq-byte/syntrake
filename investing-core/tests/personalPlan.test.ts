@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {reviewPlan,type Plan} from "../portfolio/personalPlan";
+import {illustrateMix,readEuro,reviewPlan,type Plan} from "../portfolio/personalPlan";
 const today="2027-01-01";
 const base:Plan={version:"syntrake-plan-1",currency:"EUR",date:today,cash:"100",deposit:"100",
  lines:[{label:"A",value:"700",target:"50",fall:"30"},{label:"B",value:"200",target:"40",fall:"10"}]};
@@ -38,5 +38,31 @@ test("capital and weights reconcile through 300 allocations across all supported
   assert.equal(total("next"),10000n);assert.equal(total("gap"),0n);
   assert.equal(total("addition"),r.deposit);assert.equal(total("projected"),r.after);
   assert.ok(r.rows.every(x=>x.addition>=0n&&x.afterLoss<=x.projected&&x.projected>=x.value));
+ }
+});
+
+test("guided start and existing portfolio stay within the scenario or flag review",()=>{
+ assert.equal(readEuro("250,05"),25005n);
+ for(const bad of ["","-2","1.000","2e3","0.001"])assert.equal(readEuro(bad),null);
+ assert.deepEqual(illustrateMix(90000n,0n,0n,"long",18000n)?.projected,[0n,30000n,60000n]);
+ assert.deepEqual(illustrateMix(90000n,0n,0n,"medium",4500n)?.projected,[45000n,0n,45000n]);
+ assert.equal(illustrateMix(0n,90000n,0n,"long",100n)?.above,true);
+ assert.equal(illustrateMix(0n,0n,0n,"short",0n),null);
+ assert.equal(illustrateMix(1n,0n,0n,"",0n),null);
+ assert.equal(illustrateMix(1n,0n,0n,"long",2n),null);
+ for(const h of ["short","medium","long"])for(const c of [0n,1n,199n,1234567n])for(const e of [0n,2n,101n])for(const b of [0n,3n,310n]){
+  const total=c+e+b;if(!total)continue;
+  for(const limit of [0n,1n,total/5n,total]){
+   const r=illustrateMix(c,e,b,h,limit);assert.ok(r);
+   for(const set of [r.model,r.projected]){
+    assert.ok(set.every(n=>n>=0n));assert.equal(set.reduce((x,y)=>x+y),total);
+   }
+   if(h==="short")assert.equal(r.model[0],total);
+   if(h!=="long")assert.equal(r.model[1],0n);
+   if(r.mismatch)assert.deepEqual(r.projected,r.current);
+   else {assert.deepEqual(r.model,r.projected);assert.ok(r.after<=limit);}
+   assert.ok(r.projected[1]>=e&&r.projected[2]>=b);
+   assert.equal(r.orders,null);
+  }
  }
 });

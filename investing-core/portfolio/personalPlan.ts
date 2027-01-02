@@ -63,3 +63,32 @@ export function reviewPlan(raw:unknown,today:string){
  return {ok:true as const,plan,current,after,rows,loss,afterLoss,shortfall,deposit,
   authority:"NONE" as const,orders:null};
 }
+
+// Educational, aggregate EUR scenario only. No instruments, price assumptions or execution.
+export function readEuro(s:string){
+ return /^[0-9]{1,12}([,.][0-9]{1,2})?$/.test(s)?units(s,2):null;
+}
+export function illustrateMix(cash:bigint,equity:bigint,bonds:bigint,years:string,budget:bigint){
+ const total=cash+equity+bonds;
+ if(!["short","medium","long"].includes(years)||!total||budget>total||
+  [cash,equity,bonds,budget].some(n=>n<0n||n>99999999999999n))return null;
+ // Hypothetical simultaneous shocks of 40% and 10%. Round losses up to cents.
+ const loss=(e:bigint,b:bigint)=>(4n*e+b+9n)/10n;
+ const before=loss(equity,bonds);
+ // With a short horizon, illustrate cash only. Otherwise fill the lower-shock
+ // category first, then replace bonds with equity for long horizons only.
+ const risk=years==="short"?0n:budget*10n;
+ const targetEquity=years==="long"&&risk>total?
+  (risk>=4n*total?total:(risk-total)/3n):0n;
+ const targetBonds=(risk<total?risk:total)-targetEquity;
+ const gap=(target:bigint,current:bigint)=>target>current?target-current:0n;
+ const addBonds=gap(targetBonds,bonds);
+ const addEquity=gap(targetEquity,equity);
+ const mismatch=equity>targetEquity||bonds>targetBonds;
+ // No hypothetical purchases if reaching the model would require a sale.
+ const nextEquity=mismatch?equity:equity+addEquity;
+ const nextBonds=mismatch?bonds:bonds+addBonds;
+ return {total,before,mismatch,above:before>budget,after:loss(nextEquity,nextBonds),
+  current:[cash,equity,bonds],model:[total-targetEquity-targetBonds,targetEquity,targetBonds],
+  projected:[total-nextEquity-nextBonds,nextEquity,nextBonds],authority:"NONE" as const,orders:null};
+}

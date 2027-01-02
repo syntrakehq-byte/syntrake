@@ -1,11 +1,10 @@
-import IssuerDashboard from "./IssuerDashboard";
-import PersonalPlan from "./PersonalPlan";
+import { InvestingStart } from "./PersonalPlan";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { ArrowRight, ClipboardList, FileText, Layers3, Plus, ShieldCheck } from "lucide-react";
-import { WorkspaceShell, WorkspaceSection } from "@/components/workspace/WorkspaceShell";
+import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
 import { readInvestingWorkspaceStatus } from "@/lib/workspace/investingOverview";
 import { resolveRequestSiteLang, withLangQuery } from "@/lib/i18n/requestSiteLang";
 import { isR2COperationalReady } from "@/investing-core/server/onboardingTransport";
@@ -30,11 +29,11 @@ const texts = {
     multiple: "Tens várias contas Investing. Nenhuma é escolhida automaticamente.",
     disabled: "A leitura Investing está desativada neste ambiente.",
     actions: "Conta e dados guardados", open: "Abrir", unavailable: "Indisponível aqui",
-    existing: "Contas e portfólios", existingInfo: "Consulta estrutural de contas e portfólios da tua identidade.",
+    existing: "Contas e portfólios", existingInfo: "Vê as tuas contas e carteiras.",
     profile: "Perfil e objetivos", profileInfo: "Revê as tuas declarações, objetivos e correções anteriores.",
     importer: "Importações declaradas", importerInfo: "Regista valores e posições não verificados, sem movimentos financeiros.",
-    setup: "Primeiro portfólio", setupInfo: "Começa gradualmente a criar a estrutura Investing.",
-    truth: "Declaração ≠ dinheiro verificado",
+    setup: "Primeiro portfólio", setupInfo: "Cria a tua primeira carteira.",
+    truth: "Os valores são introduzidos por ti",
     truthInfo: "Confirma as posições e os saldos com a tua corretora antes de tomares decisões.",
   },
   en: {
@@ -103,13 +102,9 @@ export default async function InvestingHub({
   ] as const;
   return (
     <WorkspaceShell lang={lang} area="investing">
-      <section className="rounded-[25px] border border-[#6b543b]/35 bg-gradient-to-r from-[#282b3b] to-[#102336] px-7 py-10 sm:px-10">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.23em] text-[#ebcb94]">{t.kicker}</p>
-        <h1 className="mt-3 text-4xl font-semibold text-white">{t.title}</h1>
-        <p className="mt-4 max-w-3xl text-sm leading-7 text-[#bac8dc]">{t.intro}</p>
-      </section>
-      <IssuerDashboard lang={lang} />
-      <PersonalPlan lang={lang} today={new Date().toISOString().slice(0,10)} />
+      <InvestingStart lang={lang} today={new Date().toISOString().slice(0,10)} />
+      {(cards.some(c=>c.enabled)||status.state!=="disabled")&&<details className="mt-8">
+      <summary className="cursor-pointer text-slate-300">{t.actions}</summary>
       <div className="mt-6 flex items-start gap-4 rounded-2xl border border-[#293a54] bg-[#142037] px-5 py-5">
         <Layers3 aria-hidden="true" size={22} className="mt-0.5 shrink-0 text-[#e0c38e]" />
         <div>
@@ -117,9 +112,9 @@ export default async function InvestingHub({
           <p className="mt-2 text-sm leading-6 text-white">{summary}</p>
         </div>
       </div>
-      <WorkspaceSection title={t.actions}>
+      <div className="mt-4">
         <div className="grid gap-4 md:grid-cols-2">
-          {cards.map(({title,description,path,enabled,icon:Icon}) => (
+          {cards.filter(c=>c.enabled).map(({title,description,path,enabled,icon:Icon}) => (
             <div key={path} className="rounded-[22px] border border-[#283850] bg-[#152137] p-6">
               <div className="flex items-start justify-between gap-3">
                 <span className="inline-flex rounded-xl border border-[#50617c]/45 bg-[#243450] p-3 text-[#e5cc9f]"><Icon aria-hidden="true" size={21} /></span>
@@ -137,11 +132,12 @@ export default async function InvestingHub({
             </div>
           ))}
         </div>
-      </WorkspaceSection>
+      </div>
       <div className="mt-9 flex items-start gap-3 rounded-2xl border border-[#2e4d4b] bg-[#112832] px-5 py-4">
         <ShieldCheck aria-hidden="true" className="mt-0.5 shrink-0 text-[#8cd3bd]" size={20} />
         <p className="text-sm leading-6 text-[#b5c7d2]"><strong className="text-white">{t.truth}.</strong> {t.truthInfo}</p>
       </div>
+      </details>}
     </WorkspaceShell>
   );
 }
