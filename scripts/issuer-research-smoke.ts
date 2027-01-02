@@ -1,3 +1,4 @@
+import {report} from "../investing-core/server/issuerDashboard";
 import {runListedIssuerResearch} from "./listed-issuer-run";
 import {readOtherListedDirectory} from "../market-data-core/filteredCommonStockDiscovery";
 
@@ -19,6 +20,13 @@ async function main(){
  console.log("RESEARCH_QUEUE_LIVE",JSON.stringify(r.researchQueue.queue));
  for(const row of r.rows){
   console.log("ISSUER_RESEARCH_LIVE",JSON.stringify(row));
+  const card=report({ticker:row.ticker,cik:row.cik,mic:row.mic,issuerName:row.identityEvidence.secName},r,new Date().toISOString());
+  assert.equal(card.decision,"ABSTAIN");
+  assert.ok(card.annual);
+  assert.equal(card.annual.metrics.netMargin,row.financials?.metrics.netMargin.value);
+  assert.equal(card.annual.source,row.financials?.sourceUri);
+  assert.equal("identityEvidence" in card,false);
+  console.log("ISSUER_CARD_VERIFIED",row.ticker,card.annual.period,card.reason);
   assert.ok(row.financials);assert.ok(row.financials.metrics.operatingMargin.value!==null);
   assert.equal(row.financials.thesis.status,"RESEARCH_THESIS");
   assert.equal(row.financials.quality.authority,"NONE");

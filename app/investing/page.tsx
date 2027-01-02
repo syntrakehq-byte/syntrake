@@ -1,3 +1,4 @@
+import IssuerDashboard from "./IssuerDashboard";
 import PersonalPlan from "./PersonalPlan";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -107,6 +108,7 @@ export default async function InvestingHub({
         <h1 className="mt-3 text-4xl font-semibold text-white">{t.title}</h1>
         <p className="mt-4 max-w-3xl text-sm leading-7 text-[#bac8dc]">{t.intro}</p>
       </section>
+      <IssuerDashboard lang={lang} />
       <PersonalPlan lang={lang} today={new Date().toISOString().slice(0,10)} />
       <div className="mt-6 flex items-start gap-4 rounded-2xl border border-[#293a54] bg-[#142037] px-5 py-5">
         <Layers3 aria-hidden="true" size={22} className="mt-0.5 shrink-0 text-[#e0c38e]" />
